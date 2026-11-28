@@ -5,6 +5,10 @@ import type { ThemePref } from '$lib/modules/theme/stores';
 export const TRAY_STATE_EVENT = 'tray://state';
 /** Panel to main window. */
 export const TRAY_INTENT_EVENT = 'tray://intent';
+/** Rust to panel: the window was shown, fade in. */
+export const TRAY_SHOW_EVENT = 'tray://show';
+/** Rust to panel: fade out; Rust hides the window after the fade. */
+export const TRAY_HIDE_EVENT = 'tray://hide';
 
 export type TrayStatus = 'idle' | 'running' | 'warning';
 

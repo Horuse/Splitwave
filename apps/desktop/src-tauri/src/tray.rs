@@ -1,28 +1,28 @@
 //! Tray icon and the webview panel it opens.
 
-use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
-use std::sync::Mutex;
-#[cfg(not(target_os = "linux"))]
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicU8, Ordering};
 use std::time::Duration;
-use std::time::Instant;
 
 use tauri::image::Image;
 use tauri::{
-    AppHandle, Manager, State, WebviewUrl, WebviewWindow, WebviewWindowBuilder, Window, WindowEvent,
+    AppHandle, Emitter, Manager, State, WebviewUrl, WebviewWindow, WebviewWindowBuilder, Window,
+    WindowEvent,
 };
 use tracing::error;
 
 const TRAY_ID: &str = "main-tray";
+/// The page fades in on the show event and out on the hide event.
+const PANEL_SHOW_EVENT: &str = "tray://show";
+const PANEL_HIDE_EVENT: &str = "tray://hide";
+/// Matches the page's fade. The window is hidden from here, not by the page,
+/// because WebKit can pause the fade once another app takes the click.
+const PANEL_FADE: Duration = Duration::from_millis(150);
 const MAIN_WINDOW: &str = "main";
 const PANEL_WINDOW: &str = "tray";
 const PANEL_WIDTH: f64 = 320.0;
 const PANEL_HEIGHT: f64 = 420.0;
 #[cfg(not(target_os = "linux"))]
 const PANEL_GAP: f64 = 6.0;
-/// Pressing the tray icon blurs the open panel before the click arrives; a click
-/// this soon after the blur means "close", not "reopen".
-#[cfg(not(target_os = "linux"))]
-const REOPEN_GUARD: Duration = Duration::from_millis(300);
 
 /// What the tray icon says about the engine.
 #[derive(Clone, Copy, serde::Deserialize)]
@@ -48,7 +48,10 @@ pub struct TrayState {
     close_to_tray: AtomicBool,
     available: AtomicBool,
     status: AtomicU8,
-    blurred_at: Mutex<Option<Instant>>,
+    /// Bumped on every show, so a pending hide from an earlier close is dropped.
+    shown: AtomicU64,
+    /// Shown and not closing.
+    open: AtomicBool,
 }
 
 impl Default for TrayState {
@@ -57,7 +60,8 @@ impl Default for TrayState {
             close_to_tray: AtomicBool::new(true),
             available: AtomicBool::new(false),
             status: AtomicU8::new(TrayStatus::Idle as u8),
-            blurred_at: Mutex::new(None),
+            shown: AtomicU64::new(0),
+            open: AtomicBool::new(false),
         }
     }
 }
@@ -79,77 +83,7 @@ fn create(app: &AppHandle) -> Result<(), String> {
     #[cfg(target_os = "macos")]
     make_nonactivating(app, &_panel)?;
     create_icon(app).map_err(|e| e.to_string())?;
-    #[cfg(target_os = "macos")]
-    watch_outside_clicks(app)?;
     Ok(())
-}
-
-/// The panel does not reliably lose focus when the user clicks elsewhere, so
-/// mouse presses are watched directly. The monitors live as long as the app.
-#[cfg(target_os = "macos")]
-fn watch_outside_clicks(app: &AppHandle) -> Result<(), String> {
-    use std::ptr::NonNull;
-
-    use block2::RcBlock;
-    use objc2_app_kit::{NSEvent, NSEventMask};
-
-    let mask =
-        NSEventMask::LeftMouseDown | NSEventMask::RightMouseDown | NSEventMask::OtherMouseDown;
-
-    // Presses delivered to other apps, the desktop included.
-    let handle = app.clone();
-    let global = RcBlock::new(move |_: NonNull<NSEvent>| {
-        if panel_is_visible(&handle) {
-            dismiss_panel(&handle);
-        }
-    });
-    let global = NSEvent::addGlobalMonitorForEventsMatchingMask_handler(mask, &global)
-        .ok_or("failed to watch clicks in other apps")?;
-
-    // Presses in this app's own windows, which the global monitor never sees.
-    let handle = app.clone();
-    let local = RcBlock::new(move |event: NonNull<NSEvent>| {
-        // SAFETY: AppKit passes a live event for the duration of the call.
-        let pressed = unsafe { event.as_ref() };
-        if panel_is_visible(&handle) && is_outside_panel(&handle, pressed) {
-            dismiss_panel(&handle);
-        }
-        event.as_ptr()
-    });
-    // SAFETY: the block returns the event it was given, which is still live.
-    let local = unsafe { NSEvent::addLocalMonitorForEventsMatchingMask_handler(mask, &local) }
-        .ok_or("failed to watch clicks in the app windows")?;
-
-    std::mem::forget((global, local));
-    Ok(())
-}
-
-/// The status item's window cannot become main, so pressing it is left to the
-/// tray click handler.
-#[cfg(target_os = "macos")]
-fn is_outside_panel(app: &AppHandle, event: &objc2_app_kit::NSEvent) -> bool {
-    let Some(clicked) = objc2::MainThreadMarker::new().and_then(|mtm| event.window(mtm)) else {
-        return false;
-    };
-    let Some(panel) = app.get_webview_window(PANEL_WINDOW) else {
-        return false;
-    };
-    match panel.ns_window() {
-        Ok(panel) => {
-            clicked.canBecomeMainWindow()
-                && !std::ptr::eq(std::ptr::from_ref(&*clicked).cast(), panel)
-        }
-        Err(error) => {
-            report(Err(error));
-            false
-        }
-    }
-}
-
-#[cfg(target_os = "macos")]
-fn panel_is_visible(app: &AppHandle) -> bool {
-    app.get_webview_window(PANEL_WINDOW)
-        .is_some_and(|panel| panel.is_visible().unwrap_or(false))
 }
 
 /// The appindicator bindings panic when the library is absent, so probe first.
@@ -193,8 +127,8 @@ fn create_panel(app: &AppHandle) -> tauri::Result<WebviewWindow> {
         .skip_taskbar(true)
         // The page draws the rounded shape; the window around it stays clear.
         .transparent(true)
-        // Elsewhere than macOS the shadow outlines the square window.
-        .shadow(cfg!(target_os = "macos"))
+        // The page draws its own border, and a native shadow does not fade with it.
+        .shadow(false)
         .visible(false)
         .build()
 }
@@ -242,15 +176,35 @@ fn create_icon(app: &AppHandle) -> tauri::Result<()> {
     #[cfg(not(target_os = "linux"))]
     {
         use tauri::tray::{MouseButton, MouseButtonState, TrayIconEvent};
+        // macOS menus open on press; Windows tray icons act on release.
+        const OPEN_ON: MouseButtonState = if cfg!(target_os = "macos") {
+            MouseButtonState::Down
+        } else {
+            MouseButtonState::Up
+        };
         builder = builder.on_tray_icon_event(|tray, event| {
-            if let TrayIconEvent::Click {
+            let TrayIconEvent::Click {
                 button: MouseButton::Left | MouseButton::Right,
-                button_state: MouseButtonState::Up,
+                button_state,
                 rect,
                 ..
             } = event
-            {
+            else {
+                return;
+            };
+            if button_state == OPEN_ON {
                 toggle_panel(tray.app_handle(), rect);
+            }
+            // Releasing the mouse un-presses the button, even with the panel open.
+            #[cfg(target_os = "macos")]
+            if button_state == MouseButtonState::Up
+                && tray
+                    .app_handle()
+                    .state::<TrayState>()
+                    .open
+                    .load(Ordering::Relaxed)
+            {
+                press_tray_button(tray.app_handle(), true);
             }
         });
     }
@@ -322,15 +276,6 @@ fn toggle_panel(app: &AppHandle, icon: tauri::Rect) {
         hide_panel(app);
         return;
     }
-    let blurred = app
-        .state::<TrayState>()
-        .blurred_at
-        .lock()
-        .ok()
-        .and_then(|at| *at);
-    if blurred.is_some_and(|at| at.elapsed() < REOPEN_GUARD) {
-        return;
-    }
     report(place_by_icon(&panel, icon));
     show_panel(&panel);
 }
@@ -391,39 +336,54 @@ fn open_panel_centered(app: &AppHandle) {
     }
 }
 
-fn dismiss_panel(app: &AppHandle) {
-    if let Ok(mut at) = app.state::<TrayState>().blurred_at.lock() {
-        *at = Some(Instant::now());
-    }
-    hide_panel(app);
+fn mark_shown(panel: &WebviewWindow) {
+    let state = panel.state::<TrayState>();
+    state.shown.fetch_add(1, Ordering::Relaxed);
+    state.open.store(true, Ordering::Relaxed);
 }
 
+/// The window stays visible while the page fades out, so a click on the icon
+/// during the fade still reads as "close".
 fn hide_panel(app: &AppHandle) {
-    if let Some(panel) = app.get_webview_window(PANEL_WINDOW) {
-        report(panel.hide());
-    }
+    report(app.emit_to(PANEL_WINDOW, PANEL_HIDE_EVENT, ()));
     #[cfg(target_os = "macos")]
     press_tray_button(app, false);
+    let state = app.state::<TrayState>();
+    state.open.store(false, Ordering::Relaxed);
+    let shown = state.shown.load(Ordering::Relaxed);
+    let app = app.clone();
+    std::thread::spawn(move || {
+        std::thread::sleep(PANEL_FADE);
+        if app.state::<TrayState>().shown.load(Ordering::Relaxed) != shown {
+            return;
+        }
+        if let Some(panel) = app.get_webview_window(PANEL_WINDOW) {
+            report(panel.hide());
+        }
+    });
 }
 
 #[cfg(target_os = "macos")]
 fn show_panel(panel: &WebviewWindow) {
     use tauri_nspanel::ManagerExt;
+    mark_shown(panel);
     // Tauri's show and focus would activate the app and dim the frontmost one.
     match panel.get_webview_panel(PANEL_WINDOW) {
         Ok(panel) => panel.show_and_make_key(),
         Err(error) => error!(?error, "the tray panel is not an NSPanel"),
     }
     press_tray_button(panel.app_handle(), true);
+    report(panel.emit_to(PANEL_WINDOW, PANEL_SHOW_EVENT, ()));
 }
 
 #[cfg(not(target_os = "macos"))]
 fn show_panel(panel: &WebviewWindow) {
+    mark_shown(panel);
     report(panel.show());
     report(panel.set_focus());
+    report(panel.emit_to(PANEL_WINDOW, PANEL_SHOW_EVENT, ()));
 }
 
-/// Releasing the mouse un-presses the button, so this runs after the click.
 #[cfg(target_os = "macos")]
 fn press_tray_button(app: &AppHandle, pressed: bool) {
     let Some(tray) = app.tray_by_id(TRAY_ID) else {
@@ -471,7 +431,7 @@ pub fn on_window_event(window: &Window, event: &WindowEvent) {
                 app.exit(0);
             }
         }
-        (PANEL_WINDOW, WindowEvent::Focused(false)) => dismiss_panel(app),
+        (PANEL_WINDOW, WindowEvent::Focused(false)) => hide_panel(app),
         #[cfg(target_os = "windows")]
         (MAIN_WINDOW, WindowEvent::ThemeChanged(_)) => {
             refresh_icon(app);

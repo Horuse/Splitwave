@@ -210,7 +210,6 @@ windows = { version = "0.61", features = [
 [target.'cfg(target_os = "macos")'.dependencies]
 embed_plist = "1.2"
 objc2 = "0.6"
-block2 = "0.6"
 # Turns the tray panel into a nonactivating NSPanel, so opening it keeps the
 # frontmost app active.
 tauri-nspanel = "2.1"
@@ -233,8 +232,6 @@ objc2-foundation = { version = "0.3", features = [
 ] }
 objc2-app-kit = { version = "0.3", features = [
     "NSWorkspace", "NSRunningApplication",
-    # Mouse monitors that close the tray panel on an outside click.
-    "NSEvent", "NSWindow", "NSResponder", "block2",
     # The tray button stays pressed while the panel is open.
     "NSStatusItem", "NSStatusBarButton", "NSButton", "NSControl", "NSView"
 ] }

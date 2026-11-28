@@ -3,5 +3,5 @@
 	"identifier": "tray",
 	"description": "Capability for the tray panel window",
 	"windows": ["tray"],
-	"permissions": ["core:default", "core:window:allow-hide"]
+	"permissions": ["core:default"]
 }

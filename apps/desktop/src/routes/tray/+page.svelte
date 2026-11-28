@@ -15,7 +15,7 @@
 	}
 
 	function onKeydown(e: KeyboardEvent) {
-		if (e.key === 'Escape') getCurrentWindow().hide();
+		if (e.key === 'Escape') methods.hidePanel();
 	}
 
 	onMount(() => {

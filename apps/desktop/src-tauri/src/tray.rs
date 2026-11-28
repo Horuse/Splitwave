@@ -75,7 +75,9 @@ pub fn init(app: &AppHandle) {
 fn create(app: &AppHandle) -> Result<(), String> {
     #[cfg(target_os = "linux")]
     ensure_appindicator()?;
-    create_panel(app).map_err(|e| e.to_string())?;
+    let _panel = create_panel(app).map_err(|e| e.to_string())?;
+    #[cfg(target_os = "macos")]
+    make_nonactivating(app, &_panel)?;
     create_icon(app).map_err(|e| e.to_string())?;
     #[cfg(target_os = "macos")]
     watch_outside_clicks(app)?;
@@ -167,7 +169,18 @@ fn ensure_appindicator() -> Result<(), String> {
     }
 }
 
-fn create_panel(app: &AppHandle) -> tauri::Result<()> {
+#[cfg(target_os = "macos")]
+tauri_nspanel::tauri_panel! {
+    panel!(TrayPanel {
+        config: {
+            can_become_key_window: true,
+            can_become_main_window: false,
+            is_floating_panel: true
+        }
+    })
+}
+
+fn create_panel(app: &AppHandle) -> tauri::Result<WebviewWindow> {
     WebviewWindowBuilder::new(app, PANEL_WINDOW, WebviewUrl::App("tray".into()))
         .title("Splitwave")
         .inner_size(PANEL_WIDTH, PANEL_HEIGHT)
@@ -183,8 +196,20 @@ fn create_panel(app: &AppHandle) -> tauri::Result<()> {
         // Elsewhere than macOS the shadow outlines the square window.
         .shadow(cfg!(target_os = "macos"))
         .visible(false)
-        .build()?;
-    Ok(())
+        .build()
+}
+
+/// A regular window activates the app when shown, which dims the frontmost app.
+#[cfg(target_os = "macos")]
+fn make_nonactivating(app: &AppHandle, panel: &WebviewWindow) -> Result<(), String> {
+    use tauri_nspanel::{objc2_app_kit::NSWindowStyleMask, WebviewWindowExt};
+    app.plugin(tauri_nspanel::init())
+        .map_err(|e| e.to_string())?;
+    panel
+        .to_panel::<TrayPanel<tauri::Wry>>()
+        .map_err(|e| e.to_string())?
+        .add_style_mask(NSWindowStyleMask::NonactivatingPanel)
+        .map_err(|e| e.to_string())
 }
 
 fn create_icon(app: &AppHandle) -> tauri::Result<()> {
@@ -294,7 +319,7 @@ fn toggle_panel(app: &AppHandle, icon: tauri::Rect) {
         return;
     };
     if panel.is_visible().unwrap_or(false) {
-        report(panel.hide());
+        hide_panel(app);
         return;
     }
     let blurred = app
@@ -370,20 +395,53 @@ fn dismiss_panel(app: &AppHandle) {
     if let Ok(mut at) = app.state::<TrayState>().blurred_at.lock() {
         *at = Some(Instant::now());
     }
+    hide_panel(app);
+}
+
+fn hide_panel(app: &AppHandle) {
     if let Some(panel) = app.get_webview_window(PANEL_WINDOW) {
         report(panel.hide());
     }
+    #[cfg(target_os = "macos")]
+    press_tray_button(app, false);
 }
 
+#[cfg(target_os = "macos")]
+fn show_panel(panel: &WebviewWindow) {
+    use tauri_nspanel::ManagerExt;
+    // Tauri's show and focus would activate the app and dim the frontmost one.
+    match panel.get_webview_panel(PANEL_WINDOW) {
+        Ok(panel) => panel.show_and_make_key(),
+        Err(error) => error!(?error, "the tray panel is not an NSPanel"),
+    }
+    press_tray_button(panel.app_handle(), true);
+}
+
+#[cfg(not(target_os = "macos"))]
 fn show_panel(panel: &WebviewWindow) {
     report(panel.show());
     report(panel.set_focus());
 }
 
+/// Releasing the mouse un-presses the button, so this runs after the click.
+#[cfg(target_os = "macos")]
+fn press_tray_button(app: &AppHandle, pressed: bool) {
+    let Some(tray) = app.tray_by_id(TRAY_ID) else {
+        return;
+    };
+    report(tray.with_inner_tray_icon(move |icon| {
+        let button = objc2::MainThreadMarker::new()
+            .zip(icon.ns_status_item())
+            .and_then(|(mtm, item)| item.button(mtm));
+        match button {
+            Some(button) => button.highlight(pressed),
+            None => error!("the tray icon has no status bar button"),
+        }
+    }));
+}
+
 pub fn show_main(app: &AppHandle) {
-    if let Some(panel) = app.get_webview_window(PANEL_WINDOW) {
-        report(panel.hide());
-    }
+    hide_panel(app);
     if let Some(main) = app.get_webview_window(MAIN_WINDOW) {
         report(main.show());
         report(main.unminimize());
@@ -442,6 +500,11 @@ pub fn tray_available(state: State<'_, TrayState>) -> bool {
 #[tauri::command]
 pub fn show_main_window(app: AppHandle) {
     show_main(&app);
+}
+
+#[tauri::command]
+pub fn hide_tray_panel(app: AppHandle) {
+    hide_panel(&app);
 }
 
 #[tauri::command]

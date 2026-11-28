@@ -396,6 +396,7 @@ pub fn run() {
             tray::tray_available,
             tray::set_tray_status,
             tray::show_main_window,
+            tray::hide_tray_panel,
             tray::quit_app,
             commands::scan_plugins,
             commands::open_plugin_editor,

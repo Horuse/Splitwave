@@ -210,6 +210,7 @@ windows = { version = "0.61", features = [
 [target.'cfg(target_os = "macos")'.dependencies]
 embed_plist = "1.2"
 objc2 = "0.6"
+block2 = "0.6"
 # Audio Unit hosting. Generated, maintained bindings to the AudioToolbox C API;
 # coreaudio-sys is deliberately not used (it is in maintenance mode and
 # coreaudio-rs itself moved to the objc2 crates).
@@ -228,7 +229,9 @@ objc2-foundation = { version = "0.3", features = [
     "NSBundle", "NSGeometry"
 ] }
 objc2-app-kit = { version = "0.3", features = [
-    "NSWorkspace", "NSRunningApplication"
+    "NSWorkspace", "NSRunningApplication",
+    # Mouse monitors that close the tray panel on an outside click.
+    "NSEvent", "NSWindow", "NSResponder", "block2"
 ] }
 
 [target.'cfg(not(any(target_os = "android", target_os = "ios")))'.dependencies]

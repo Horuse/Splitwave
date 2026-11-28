@@ -76,7 +76,78 @@ fn create(app: &AppHandle) -> Result<(), String> {
     #[cfg(target_os = "linux")]
     ensure_appindicator()?;
     create_panel(app).map_err(|e| e.to_string())?;
-    create_icon(app).map_err(|e| e.to_string())
+    create_icon(app).map_err(|e| e.to_string())?;
+    #[cfg(target_os = "macos")]
+    watch_outside_clicks(app)?;
+    Ok(())
+}
+
+/// The panel does not reliably lose focus when the user clicks elsewhere, so
+/// mouse presses are watched directly. The monitors live as long as the app.
+#[cfg(target_os = "macos")]
+fn watch_outside_clicks(app: &AppHandle) -> Result<(), String> {
+    use std::ptr::NonNull;
+
+    use block2::RcBlock;
+    use objc2_app_kit::{NSEvent, NSEventMask};
+
+    let mask =
+        NSEventMask::LeftMouseDown | NSEventMask::RightMouseDown | NSEventMask::OtherMouseDown;
+
+    // Presses delivered to other apps, the desktop included.
+    let handle = app.clone();
+    let global = RcBlock::new(move |_: NonNull<NSEvent>| {
+        if panel_is_visible(&handle) {
+            dismiss_panel(&handle);
+        }
+    });
+    let global = NSEvent::addGlobalMonitorForEventsMatchingMask_handler(mask, &global)
+        .ok_or("failed to watch clicks in other apps")?;
+
+    // Presses in this app's own windows, which the global monitor never sees.
+    let handle = app.clone();
+    let local = RcBlock::new(move |event: NonNull<NSEvent>| {
+        // SAFETY: AppKit passes a live event for the duration of the call.
+        let pressed = unsafe { event.as_ref() };
+        if panel_is_visible(&handle) && is_outside_panel(&handle, pressed) {
+            dismiss_panel(&handle);
+        }
+        event.as_ptr()
+    });
+    // SAFETY: the block returns the event it was given, which is still live.
+    let local = unsafe { NSEvent::addLocalMonitorForEventsMatchingMask_handler(mask, &local) }
+        .ok_or("failed to watch clicks in the app windows")?;
+
+    std::mem::forget((global, local));
+    Ok(())
+}
+
+/// The status item's window cannot become main, so pressing it is left to the
+/// tray click handler.
+#[cfg(target_os = "macos")]
+fn is_outside_panel(app: &AppHandle, event: &objc2_app_kit::NSEvent) -> bool {
+    let Some(clicked) = objc2::MainThreadMarker::new().and_then(|mtm| event.window(mtm)) else {
+        return false;
+    };
+    let Some(panel) = app.get_webview_window(PANEL_WINDOW) else {
+        return false;
+    };
+    match panel.ns_window() {
+        Ok(panel) => {
+            clicked.canBecomeMainWindow()
+                && !std::ptr::eq(std::ptr::from_ref(&*clicked).cast(), panel)
+        }
+        Err(error) => {
+            report(Err(error));
+            false
+        }
+    }
+}
+
+#[cfg(target_os = "macos")]
+fn panel_is_visible(app: &AppHandle) -> bool {
+    app.get_webview_window(PANEL_WINDOW)
+        .is_some_and(|panel| panel.is_visible().unwrap_or(false))
 }
 
 /// The appindicator bindings panic when the library is absent, so probe first.
@@ -295,6 +366,15 @@ fn open_panel_centered(app: &AppHandle) {
     }
 }
 
+fn dismiss_panel(app: &AppHandle) {
+    if let Ok(mut at) = app.state::<TrayState>().blurred_at.lock() {
+        *at = Some(Instant::now());
+    }
+    if let Some(panel) = app.get_webview_window(PANEL_WINDOW) {
+        report(panel.hide());
+    }
+}
+
 fn show_panel(panel: &WebviewWindow) {
     report(panel.show());
     report(panel.set_focus());
@@ -333,12 +413,7 @@ pub fn on_window_event(window: &Window, event: &WindowEvent) {
                 app.exit(0);
             }
         }
-        (PANEL_WINDOW, WindowEvent::Focused(false)) => {
-            if let Ok(mut at) = state.blurred_at.lock() {
-                *at = Some(Instant::now());
-            }
-            report(window.hide());
-        }
+        (PANEL_WINDOW, WindowEvent::Focused(false)) => dismiss_panel(app),
         #[cfg(target_os = "windows")]
         (MAIN_WINDOW, WindowEvent::ThemeChanged(_)) => {
             refresh_icon(app);

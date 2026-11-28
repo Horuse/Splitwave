@@ -67,6 +67,13 @@ impl Default for TrayState {
 }
 
 pub fn init(app: &AppHandle) {
+    // The appindicator tray shows an empty menu and reports no clicks. It stays
+    // off until Tauri 2.13's StatusNotifierItem tray can be used, which waits on
+    // tauri-plugin-dialog moving to the same GTK version.
+    if cfg!(target_os = "linux") {
+        tracing::info!("the tray icon is disabled on Linux for now");
+        return;
+    }
     match create(app) {
         Ok(()) => app
             .state::<TrayState>()

@@ -13,9 +13,16 @@ class IconStore {
 	}
 
 	load(): Promise<void> {
-		this.loading ??= import('virtual:pipeline-icons').then((module) => {
-			this.set = module.default;
-		});
+		this.loading ??= import('virtual:pipeline-icons').then(
+			(module) => {
+				this.set = module.default;
+			},
+			(error: unknown) => {
+				// A failed chunk load must not stick until restart.
+				this.loading = null;
+				throw error;
+			}
+		);
 		return this.loading;
 	}
 

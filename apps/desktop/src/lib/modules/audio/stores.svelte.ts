@@ -48,8 +48,9 @@ class AudioStore {
 	private fullGraph: StartPipelinePayload | null = null;
 	private reconnectTimer: ReturnType<typeof setInterval> | undefined;
 	private reconnectInFlight = false;
-	private speakerRecovering = false;
-	private inputRecovering = false;
+	/** `stopped` events still to come from stops this store asked for. They are
+	 * skipped: one can arrive after the next pipeline has already started. */
+	private ownStops = 0;
 	private unlisten: UnlistenFn | undefined;
 	private unlistenSpeakerError: UnlistenFn | undefined;
 	private unlistenInputError: UnlistenFn | undefined;
@@ -76,6 +77,15 @@ class AudioStore {
 		const result = this.transitions.then(operation, operation);
 		this.transitions = result.catch(() => {});
 		return result;
+	}
+
+	private async stopEngine(): Promise<void> {
+		this.ownStops++;
+		try {
+			await methods.stopPipeline();
+		} catch {
+			this.ownStops--;
+		}
 	}
 
 	async refreshInputDevices(): Promise<void> {
@@ -111,6 +121,10 @@ class AudioStore {
 				this.isRunning = true;
 				this.startedAt = Date.now();
 			} else if (e.kind === 'stopped') {
+				if (this.ownStops > 0) {
+					this.ownStops--;
+					return;
+				}
 				if (this.pendingNodeIds.size === 0) {
 					this.stopPendingReconnectLoop();
 					this.isRunning = false;
@@ -123,16 +137,16 @@ class AudioStore {
 				this.isRunning = false;
 				this.runningPipelineId = null;
 				this.startedAt = null;
-				void methods.stopPipeline().catch(() => {});
+				void this.stopEngine();
 				this.reportError(e.message);
 			}
 		});
 
 		methods
-			.onInputError((payload) =>
-				this.serialize(async () => {
-					if (this.inputRecovering || !this.isRunning) return;
-					this.inputRecovering = true;
+			.onInputError((payload) => {
+				const pipelineId = this.runningPipelineId;
+				return this.serialize(async () => {
+					if (!this.isStillFailing(pipelineId, payload?.nodeId)) return;
 					const msg = payload.error || 'Input device disconnected';
 					try {
 						if (!appSettings.keepRunningOnDisconnect) {
@@ -141,7 +155,7 @@ class AudioStore {
 							this.isRunning = false;
 							this.runningPipelineId = null;
 							this.startedAt = null;
-							await methods.stopPipeline().catch(() => {});
+							await this.stopEngine();
 							this.reportError(msg);
 							return;
 						}
@@ -162,26 +176,24 @@ class AudioStore {
 							}
 						}
 						// Stop backend to avoid orphan threads, but keep frontend active & reconnecting
-						await methods.stopPipeline().catch(() => {});
+						await this.stopEngine();
 						this.startPendingReconnectLoop();
 						this.reportError(msg);
 					} catch (e: unknown) {
 						this.reportError(msg);
-					} finally {
-						this.inputRecovering = false;
 					}
-				})
-			)
+				});
+			})
 			.then((fn) => {
 				this.unlistenInputError = fn;
 			})
 			.catch(() => {});
 
 		methods
-			.onSpeakerError((payload) =>
-				this.serialize(async () => {
-					if (this.speakerRecovering || !this.isRunning) return;
-					this.speakerRecovering = true;
+			.onSpeakerError((payload) => {
+				const pipelineId = this.runningPipelineId;
+				return this.serialize(async () => {
+					if (!this.isStillFailing(pipelineId, payload?.nodeId)) return;
 					const msg = payload?.error || 'Speaker device disconnected';
 					try {
 						if (!appSettings.keepRunningOnDisconnect) {
@@ -190,7 +202,7 @@ class AudioStore {
 							this.isRunning = false;
 							this.runningPipelineId = null;
 							this.startedAt = null;
-							await methods.stopPipeline().catch(() => {});
+							await this.stopEngine();
 							this.reportError(msg);
 							return;
 						}
@@ -210,29 +222,38 @@ class AudioStore {
 							}
 						}
 						// Stop backend to avoid orphan threads, but keep frontend active & reconnecting
-						await methods.stopPipeline().catch(() => {});
+						await this.stopEngine();
 						this.startPendingReconnectLoop();
 						this.reportError(msg);
 					} catch (e: unknown) {
 						this.reportError(msg);
-					} finally {
-						this.speakerRecovering = false;
 					}
-				})
-			)
+				});
+			})
 			.then((fn) => {
 				this.unlistenSpeakerError = fn;
 			})
 			.catch(() => {});
 	}
 
-	/** Runs a pipeline, stopping whichever other one is running. */
-	activatePipeline(pipelineId: string, graph: StartPipelinePayload): Promise<void> {
+	/** An error queued behind a switch may belong to the pipeline that was
+	 * stopped, and a repeated event to a node already being handled. */
+	private isStillFailing(pipelineId: string | null, nodeId: string | undefined): boolean {
+		if (!this.isRunning || this.runningPipelineId !== pipelineId) return false;
+		if (!nodeId) return true;
+		return !this.pendingNodeIds.has(nodeId) && (this.fullGraph?.nodes.some((n) => n.id === nodeId) ?? true);
+	}
+
+	/** Runs a pipeline, stopping whichever other one is running. Resolves to
+	 * true when the open editor has to answer a file request. */
+	activatePipeline(pipelineId: string, graph: StartPipelinePayload): Promise<boolean> {
 		return this.serialize(() => this.activate(pipelineId, graph));
 	}
 
-	private async activate(pipelineId: string, graph: StartPipelinePayload): Promise<void> {
-		if (this.isRunning && this.runningPipelineId !== pipelineId) await this.deactivate();
+	private async activate(pipelineId: string, graph: StartPipelinePayload): Promise<boolean> {
+		if (this.isRunning && this.runningPipelineId === pipelineId) return false;
+		if (this.runningPipelineId !== null) await this.deactivate();
+		this.chooseFileNodeId = null;
 		this.safeMode = false;
 		this.lastGraph = graph;
 		this.fullGraph = graph;
@@ -249,34 +270,35 @@ class AudioStore {
 			}
 		} catch (e) {
 			if (!this.isRunning) this.runningPipelineId = null;
-			if (await this.handleStartError(e, pipelineId, graph)) return;
+			const handled = await this.handleStartError(e, pipelineId, graph);
+			if (handled) return handled === 'editor';
 			this.stopPendingReconnectLoop();
 			this.pendingNodeIds = new Set();
 			this.isRunning = false;
 			this.runningPipelineId = null;
 			this.startedAt = null;
-			await methods.stopPipeline().catch(() => {});
+			await this.stopEngine();
 			throw e;
 		}
 		await pipelineMethods.setActivePipelineId(pipelineId).catch(() => {});
+		return false;
 	}
 
 	/** Routes a `choose-file` error. With the editor open its File Recording
 	 * node owns the dialog (and writes the path back into the editor state);
 	 * elsewhere the store opens the dialog and persists the choice itself. */
-	private async handleStartError(e: unknown, pipelineId: string, graph: StartPipelinePayload): Promise<boolean> {
+	private async handleStartError(e: unknown, pipelineId: string, graph: StartPipelinePayload): Promise<'editor' | 'handled' | null> {
 		const nodeId = this.chooseFileNodeIdFrom(e);
-		if (!nodeId) return false;
+		if (!nodeId) return null;
 		// The tray panel can start a pipeline other than the one open in the editor.
 		if (pipelineStore.editorPipelineId === pipelineId) {
 			this.chooseFileNodeId = nodeId;
 			this.pendingRetryPipelineId = pipelineId;
-			return true;
+			return 'editor';
 		}
 		const next = await this.promptRecordingFile(pipelineId, graph, nodeId);
-		if (!next) return true;
-		await this.activate(pipelineId, next);
-		return true;
+		if (!next) return 'handled';
+		return (await this.activate(pipelineId, next)) ? 'editor' : 'handled';
 	}
 
 	private chooseFileNodeIdFrom(e: unknown): string | null {
@@ -337,7 +359,7 @@ class AudioStore {
 		this.isRunning = false;
 		this.runningPipelineId = null;
 		this.startedAt = null;
-		await methods.stopPipeline().catch(() => {});
+		await this.stopEngine();
 		await pipelineMethods.setActivePipelineId(null).catch(() => {});
 	}
 
@@ -520,7 +542,7 @@ class AudioStore {
 				this.isRunning = false;
 				this.runningPipelineId = null;
 				this.startedAt = null;
-				await methods.stopPipeline().catch(() => {});
+				await this.stopEngine();
 				throw e;
 			}
 		} else {
@@ -529,7 +551,7 @@ class AudioStore {
 			this.isRunning = false;
 			this.runningPipelineId = null;
 			this.startedAt = null;
-			await methods.stopPipeline().catch(() => {});
+			await this.stopEngine();
 			throw reconcileErr;
 		}
 	}

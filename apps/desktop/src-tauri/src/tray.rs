@@ -2,6 +2,8 @@
 
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicU8, Ordering};
 use std::time::Duration;
+#[cfg(target_os = "windows")]
+use std::{sync::Mutex, time::Instant};
 
 use tauri::image::Image;
 use tauri::{
@@ -17,6 +19,10 @@ const PANEL_HIDE_EVENT: &str = "tray://hide";
 /// Matches the page's fade. The window is hidden from here, not by the page,
 /// because WebKit can pause the fade once another app takes the click.
 const PANEL_FADE: Duration = Duration::from_millis(150);
+/// Windows opens the panel on release, but the press already blurred and hid
+/// it; a release this soon after the blur means "close", not "reopen".
+#[cfg(target_os = "windows")]
+const REOPEN_GUARD: Duration = Duration::from_millis(300);
 const MAIN_WINDOW: &str = "main";
 const PANEL_WINDOW: &str = "tray";
 const PANEL_WIDTH: f64 = 320.0;
@@ -52,6 +58,8 @@ pub struct TrayState {
     shown: AtomicU64,
     /// Shown and not closing.
     open: AtomicBool,
+    #[cfg(target_os = "windows")]
+    blurred_at: Mutex<Option<Instant>>,
 }
 
 impl Default for TrayState {
@@ -62,6 +70,8 @@ impl Default for TrayState {
             status: AtomicU8::new(TrayStatus::Idle as u8),
             shown: AtomicU64::new(0),
             open: AtomicBool::new(false),
+            #[cfg(target_os = "windows")]
+            blurred_at: Mutex::new(None),
         }
     }
 }
@@ -283,6 +293,18 @@ fn toggle_panel(app: &AppHandle, icon: tauri::Rect) {
         hide_panel(app);
         return;
     }
+    #[cfg(target_os = "windows")]
+    {
+        let blurred = app
+            .state::<TrayState>()
+            .blurred_at
+            .lock()
+            .ok()
+            .and_then(|at| *at);
+        if blurred.is_some_and(|at| at.elapsed() < REOPEN_GUARD) {
+            return;
+        }
+    }
     report(place_by_icon(&panel, icon));
     show_panel(&panel);
 }
@@ -438,7 +460,13 @@ pub fn on_window_event(window: &Window, event: &WindowEvent) {
                 app.exit(0);
             }
         }
-        (PANEL_WINDOW, WindowEvent::Focused(false)) => hide_panel(app),
+        (PANEL_WINDOW, WindowEvent::Focused(false)) => {
+            #[cfg(target_os = "windows")]
+            if let Ok(mut at) = state.blurred_at.lock() {
+                *at = Some(Instant::now());
+            }
+            hide_panel(app);
+        }
         #[cfg(target_os = "windows")]
         (MAIN_WINDOW, WindowEvent::ThemeChanged(_)) => {
             refresh_icon(app);

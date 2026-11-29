@@ -16,7 +16,8 @@ import { TRAY_INTENT_EVENT, TRAY_STATE_EVENT, type TrayIntent, type TraySnapshot
  * the panel only renders snapshots and sends intents. */
 class TrayBridge {
 	private busyId = $state<string | null>(null);
-	private error = $state<string | null>(null);
+	/** Shown only while the run state is the one it failed in. */
+	private error = $state<{ message: string; runState: string } | null>(null);
 	private theme = $state<ThemePref>(get(themeStore));
 
 	private names = new NameMemory();
@@ -37,9 +38,13 @@ class TrayBridge {
 			waitingFor: waitingLabels(audioStore.waitingNodes, this.names),
 			animatedNumbers: appSettings.animatedNumbers,
 			busyId: this.busyId,
-			error: this.error,
+			error: this.error?.runState === this.runState() ? this.error.message : null,
 			theme: this.theme
 		};
+	}
+
+	private runState(): string {
+		return `${audioStore.isRunning}:${audioStore.runningPipelineId}`;
 	}
 
 	publish(snapshot: TraySnapshot): void {
@@ -69,7 +74,7 @@ class TrayBridge {
 			if (intent.kind === 'stop') await audioStore.deactivatePipeline();
 			else await this.run(intent.pipelineId);
 		} catch (e) {
-			this.error = e instanceof Error ? e.message : String(e);
+			this.error = { message: e instanceof Error ? e.message : String(e), runState: this.runState() };
 			audioStore.reportError(e);
 		} finally {
 			this.busyId = null;
@@ -79,9 +84,9 @@ class TrayBridge {
 	private async run(pipelineId: string): Promise<void> {
 		const p = await pipelineMethods.get(pipelineId);
 		if (!p || isFromFuture(p)) throw new Error('This pipeline cannot be opened');
-		await audioStore.activatePipeline(pipelineId, { nodes: p.nodes, edges: p.edges });
+		const needsEditor = await audioStore.activatePipeline(pipelineId, { nodes: p.nodes, edges: p.edges });
 		// The open editor answers a choose-file request, so it has to be on screen.
-		if (audioStore.chooseFileNodeId) await methods.showMainWindow();
+		if (needsEditor) await methods.showMainWindow();
 	}
 }
 

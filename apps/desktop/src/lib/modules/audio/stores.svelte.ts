@@ -11,6 +11,7 @@ import type { FileRecordingNodeData, PipelineNode, RecordingFormat } from '@spli
 import { appSettings } from '$lib/modules/settings/stores.svelte';
 import { errorStore } from '$lib/modules/error';
 import { reconcilePendingChange } from './reconnect';
+import { methods as trayMethods } from '$lib/modules/tray/methods';
 
 // Mirrors `extension()` in the File Recording node: the dialog filter must
 // match the encoder the node will actually write.
@@ -42,15 +43,50 @@ class AudioStore {
 	missingFilePaths = $state<Set<string>>(new Set());
 	safeMode = $state(false);
 
+	private transitions: Promise<unknown> = Promise.resolve();
 	private lastGraph: StartPipelinePayload | null = null;
 	private fullGraph: StartPipelinePayload | null = null;
 	private reconnectTimer: ReturnType<typeof setInterval> | undefined;
 	private reconnectInFlight = false;
-	private speakerRecovering = false;
-	private inputRecovering = false;
+	/** `stopped` events still to come from stops this store asked for. They are
+	 * skipped: one can arrive after the next pipeline has already started. */
+	private ownStops = 0;
 	private unlisten: UnlistenFn | undefined;
 	private unlistenSpeakerError: UnlistenFn | undefined;
 	private unlistenInputError: UnlistenFn | undefined;
+
+	/** Nodes left out of the running graph until their device, app or file returns. */
+	get waitingNodes(): PipelineNode[] {
+		if (!this.isRunning) return [];
+		return this.fullGraph?.nodes.filter((n) => this.pendingNodeIds.has(n.id)) ?? [];
+	}
+
+	/** Whether the engine is running this pipeline, not merely some pipeline. */
+	isRunningPipeline(pipelineId: string | null): boolean {
+		return this.isRunning && pipelineId !== null && this.runningPipelineId === pipelineId;
+	}
+
+	/** Whether the nodes on the editor canvas are the ones making sound. */
+	get editorIsLive(): boolean {
+		return this.isRunningPipeline(pipelineStore.editorPipelineId);
+	}
+
+	/** Starts, stops and reconciles run one at a time: a late reconcile of one
+	 * pipeline must never land on top of the next. */
+	private serialize<T>(operation: () => Promise<T>): Promise<T> {
+		const result = this.transitions.then(operation, operation);
+		this.transitions = result.catch(() => {});
+		return result;
+	}
+
+	private async stopEngine(): Promise<void> {
+		this.ownStops++;
+		try {
+			await methods.stopPipeline();
+		} catch {
+			this.ownStops--;
+		}
+	}
 
 	async refreshInputDevices(): Promise<void> {
 		this.inputDevices = await methods.listInputDevices();
@@ -76,12 +112,19 @@ class AudioStore {
 		await Promise.all([this.refreshInputDevices(), this.refreshOutputDevices()]);
 		void this.refreshAudioApplications();
 		this.isRunning = await methods.isPipelineRunning().catch(() => false);
-		if (this.isRunning) this.startedAt = Date.now();
+		if (this.isRunning) {
+			this.startedAt = Date.now();
+			this.runningPipelineId = await pipelineMethods.getActivePipelineId().catch(() => null);
+		}
 		this.unlisten = await methods.onState((e) => {
 			if (e.kind === 'started') {
 				this.isRunning = true;
 				this.startedAt = Date.now();
 			} else if (e.kind === 'stopped') {
+				if (this.ownStops > 0) {
+					this.ownStops--;
+					return;
+				}
 				if (this.pendingNodeIds.size === 0) {
 					this.stopPendingReconnectLoop();
 					this.isRunning = false;
@@ -90,56 +133,56 @@ class AudioStore {
 				}
 			} else if (e.kind === 'error') {
 				this.stopPendingReconnectLoop();
-				this.pendingNodeIds.clear();
+				this.pendingNodeIds = new Set();
 				this.isRunning = false;
 				this.runningPipelineId = null;
 				this.startedAt = null;
-				void methods.stopPipeline().catch(() => {});
+				void this.stopEngine();
 				this.reportError(e.message);
 			}
 		});
 
 		methods
-			.onInputError(async (payload) => {
-				if (this.inputRecovering || !this.isRunning) return;
-				this.inputRecovering = true;
-				const msg = payload.error || 'Input device disconnected';
-				try {
-					if (!appSettings.keepRunningOnDisconnect) {
-						this.stopPendingReconnectLoop();
-						this.pendingNodeIds.clear();
-						this.isRunning = false;
-						this.runningPipelineId = null;
-						this.startedAt = null;
-						await methods.stopPipeline().catch(() => {});
-						this.reportError(msg);
-						return;
-					}
-					// If we have full graph, try to exclude the disconnected node and keep running
-					if (this.fullGraph && payload.nodeId) {
-						this.pendingNodeIds.add(payload.nodeId);
-						const reduced = this.buildReducedGraph(this.fullGraph, this.pendingNodeIds);
-						if (reduced.nodes.length > 0) {
-							try {
-								await methods.reconcilePipeline(reduced);
-								this.lastGraph = reduced;
-								this.startPendingReconnectLoop();
-								this.reportError(msg);
-								return;
-							} catch {
-								// Reconcile failed or no working route left, fall through
+			.onInputError((payload) => {
+				const pipelineId = this.runningPipelineId;
+				return this.serialize(async () => {
+					if (!this.isStillFailing(pipelineId, payload?.nodeId)) return;
+					const msg = payload.error || 'Input device disconnected';
+					try {
+						if (!appSettings.keepRunningOnDisconnect) {
+							this.stopPendingReconnectLoop();
+							this.pendingNodeIds = new Set();
+							this.isRunning = false;
+							this.runningPipelineId = null;
+							this.startedAt = null;
+							await this.stopEngine();
+							this.reportError(msg);
+							return;
+						}
+						// If we have full graph, try to exclude the disconnected node and keep running
+						if (this.fullGraph && payload.nodeId) {
+							this.pendingNodeIds = new Set([...this.pendingNodeIds, payload.nodeId]);
+							const reduced = this.buildReducedGraph(this.fullGraph, this.pendingNodeIds);
+							if (reduced.nodes.length > 0) {
+								try {
+									await methods.reconcilePipeline(reduced);
+									this.lastGraph = reduced;
+									this.startPendingReconnectLoop();
+									this.reportError(msg);
+									return;
+								} catch {
+									// Reconcile failed or no working route left, fall through
+								}
 							}
 						}
+						// Stop backend to avoid orphan threads, but keep frontend active & reconnecting
+						await this.stopEngine();
+						this.startPendingReconnectLoop();
+						this.reportError(msg);
+					} catch (e: unknown) {
+						this.reportError(msg);
 					}
-					// Stop backend to avoid orphan threads, but keep frontend active & reconnecting
-					await methods.stopPipeline().catch(() => {});
-					this.startPendingReconnectLoop();
-					this.reportError(msg);
-				} catch (e: unknown) {
-					this.reportError(msg);
-				} finally {
-					this.inputRecovering = false;
-				}
+				});
 			})
 			.then((fn) => {
 				this.unlistenInputError = fn;
@@ -147,45 +190,45 @@ class AudioStore {
 			.catch(() => {});
 
 		methods
-			.onSpeakerError(async (payload) => {
-				if (this.speakerRecovering || !this.isRunning) return;
-				this.speakerRecovering = true;
-				const msg = payload?.error || 'Speaker device disconnected';
-				try {
-					if (!appSettings.keepRunningOnDisconnect) {
-						this.stopPendingReconnectLoop();
-						this.pendingNodeIds.clear();
-						this.isRunning = false;
-						this.runningPipelineId = null;
-						this.startedAt = null;
-						await methods.stopPipeline().catch(() => {});
-						this.reportError(msg);
-						return;
-					}
-					if (this.fullGraph && payload?.nodeId) {
-						this.pendingNodeIds.add(payload.nodeId);
-						const reduced = this.buildReducedGraph(this.fullGraph, this.pendingNodeIds);
-						if (reduced.nodes.length > 0) {
-							try {
-								await methods.reconcilePipeline(reduced);
-								this.lastGraph = reduced;
-								this.startPendingReconnectLoop();
-								this.reportError(msg);
-								return;
-							} catch {
-								// Reconcile failed (e.g. no valid route left)
+			.onSpeakerError((payload) => {
+				const pipelineId = this.runningPipelineId;
+				return this.serialize(async () => {
+					if (!this.isStillFailing(pipelineId, payload?.nodeId)) return;
+					const msg = payload?.error || 'Speaker device disconnected';
+					try {
+						if (!appSettings.keepRunningOnDisconnect) {
+							this.stopPendingReconnectLoop();
+							this.pendingNodeIds = new Set();
+							this.isRunning = false;
+							this.runningPipelineId = null;
+							this.startedAt = null;
+							await this.stopEngine();
+							this.reportError(msg);
+							return;
+						}
+						if (this.fullGraph && payload?.nodeId) {
+							this.pendingNodeIds = new Set([...this.pendingNodeIds, payload.nodeId]);
+							const reduced = this.buildReducedGraph(this.fullGraph, this.pendingNodeIds);
+							if (reduced.nodes.length > 0) {
+								try {
+									await methods.reconcilePipeline(reduced);
+									this.lastGraph = reduced;
+									this.startPendingReconnectLoop();
+									this.reportError(msg);
+									return;
+								} catch {
+									// Reconcile failed (e.g. no valid route left)
+								}
 							}
 						}
+						// Stop backend to avoid orphan threads, but keep frontend active & reconnecting
+						await this.stopEngine();
+						this.startPendingReconnectLoop();
+						this.reportError(msg);
+					} catch (e: unknown) {
+						this.reportError(msg);
 					}
-					// Stop backend to avoid orphan threads, but keep frontend active & reconnecting
-					await methods.stopPipeline().catch(() => {});
-					this.startPendingReconnectLoop();
-					this.reportError(msg);
-				} catch (e: unknown) {
-					this.reportError(msg);
-				} finally {
-					this.speakerRecovering = false;
-				}
+				});
 			})
 			.then((fn) => {
 				this.unlistenSpeakerError = fn;
@@ -193,13 +236,32 @@ class AudioStore {
 			.catch(() => {});
 	}
 
-	async activatePipeline(pipelineId: string, graph: StartPipelinePayload): Promise<void> {
+	/** An error queued behind a switch may belong to the pipeline that was
+	 * stopped, and a repeated event to a node already being handled. */
+	private isStillFailing(pipelineId: string | null, nodeId: string | undefined): boolean {
+		if (!this.isRunning || this.runningPipelineId !== pipelineId) return false;
+		if (!nodeId) return true;
+		return !this.pendingNodeIds.has(nodeId) && (this.fullGraph?.nodes.some((n) => n.id === nodeId) ?? true);
+	}
+
+	/** Runs a pipeline, stopping whichever other one is running. Resolves to
+	 * true when the open editor has to answer a file request. */
+	activatePipeline(pipelineId: string, graph: StartPipelinePayload): Promise<boolean> {
+		return this.serialize(() => this.activate(pipelineId, graph));
+	}
+
+	private async activate(pipelineId: string, graph: StartPipelinePayload): Promise<boolean> {
+		if (this.isRunning && this.runningPipelineId === pipelineId) return false;
+		if (this.runningPipelineId !== null) await this.deactivate();
+		this.chooseFileNodeId = null;
 		this.safeMode = false;
 		this.lastGraph = graph;
 		this.fullGraph = graph;
 		const excluded = appSettings.keepRunningOnDisconnect ? await this.unresolvedInputIds(graph) : new Set<string>();
 		this.pendingNodeIds = excluded;
 		const toStart = excluded.size > 0 ? this.buildReducedGraph(graph, excluded) : graph;
+		// The `started` event can arrive before the command returns.
+		this.runningPipelineId = pipelineId;
 		try {
 			await methods.startPipeline(toStart);
 			this.lastGraph = toStart;
@@ -207,34 +269,36 @@ class AudioStore {
 				this.startPendingReconnectLoop();
 			}
 		} catch (e) {
-			if (await this.handleStartError(e, pipelineId, graph)) return;
+			if (!this.isRunning) this.runningPipelineId = null;
+			const handled = await this.handleStartError(e, pipelineId, graph);
+			if (handled) return handled === 'editor';
 			this.stopPendingReconnectLoop();
-			this.pendingNodeIds.clear();
+			this.pendingNodeIds = new Set();
 			this.isRunning = false;
 			this.runningPipelineId = null;
 			this.startedAt = null;
-			await methods.stopPipeline().catch(() => {});
+			await this.stopEngine();
 			throw e;
 		}
-		this.runningPipelineId = pipelineId;
 		await pipelineMethods.setActivePipelineId(pipelineId).catch(() => {});
+		return false;
 	}
 
 	/** Routes a `choose-file` error. With the editor open its File Recording
 	 * node owns the dialog (and writes the path back into the editor state);
 	 * elsewhere the store opens the dialog and persists the choice itself. */
-	private async handleStartError(e: unknown, pipelineId: string, graph: StartPipelinePayload): Promise<boolean> {
+	private async handleStartError(e: unknown, pipelineId: string, graph: StartPipelinePayload): Promise<'editor' | 'handled' | null> {
 		const nodeId = this.chooseFileNodeIdFrom(e);
-		if (!nodeId) return false;
-		if (pipelineStore.editorActions) {
+		if (!nodeId) return null;
+		// The tray panel can start a pipeline other than the one open in the editor.
+		if (pipelineStore.editorPipelineId === pipelineId) {
 			this.chooseFileNodeId = nodeId;
 			this.pendingRetryPipelineId = pipelineId;
-			return true;
+			return 'editor';
 		}
 		const next = await this.promptRecordingFile(pipelineId, graph, nodeId);
-		if (!next) return true;
-		await this.activatePipeline(pipelineId, next);
-		return true;
+		if (!next) return 'handled';
+		return (await this.activate(pipelineId, next)) ? 'editor' : 'handled';
 	}
 
 	private chooseFileNodeIdFrom(e: unknown): string | null {
@@ -253,6 +317,8 @@ class AudioStore {
 		const data = node.data as FileRecordingNodeData;
 		const ext = recordingExtension(data.format);
 		const append = data.mode === 'append';
+		// A start from the tray panel may find this window hidden.
+		await trayMethods.showMainWindow().catch(() => {});
 		let path: string | null;
 		if (append) {
 			const picked = await open({
@@ -283,13 +349,17 @@ class AudioStore {
 	/** Explicit user stop: unlike an engine-reported `stopped`/`error` event
 	 * (handled in `init()`), this also forgets the persisted active pipeline
 	 * so a future launch doesn't try to auto-activate it again. */
-	async deactivatePipeline(): Promise<void> {
+	deactivatePipeline(): Promise<void> {
+		return this.serialize(() => this.deactivate());
+	}
+
+	private async deactivate(): Promise<void> {
 		this.stopPendingReconnectLoop();
-		this.pendingNodeIds.clear();
+		this.pendingNodeIds = new Set();
 		this.isRunning = false;
 		this.runningPipelineId = null;
 		this.startedAt = null;
-		await methods.stopPipeline().catch(() => {});
+		await this.stopEngine();
 		await pipelineMethods.setActivePipelineId(null).catch(() => {});
 	}
 
@@ -297,7 +367,11 @@ class AudioStore {
 	 * PC last rebooted). Any App Audio / Audio File source not available yet
 	 * is left out of the initial start and reconnected later by the polling
 	 * loop once it becomes available. */
-	async autoActivateOnLaunch(): Promise<void> {
+	autoActivateOnLaunch(): Promise<void> {
+		return this.serialize(() => this.autoActivate());
+	}
+
+	private async autoActivate(): Promise<void> {
 		const crashGuard = browser && window.localStorage.getItem('splitwave:boot_audio_crash_guard') === 'true';
 		if (errorStore.hadPreviousCrash || crashGuard) {
 			this.safeMode = true;
@@ -316,9 +390,11 @@ class AudioStore {
 		this.pendingNodeIds = excluded;
 		const reduced = this.buildReducedGraph(full, excluded);
 		if (browser) window.localStorage.setItem('splitwave:boot_audio_crash_guard', 'true');
+		this.runningPipelineId = id;
 		try {
 			await methods.startPipeline(reduced);
 		} catch (e) {
+			this.runningPipelineId = null;
 			if (browser) window.localStorage.removeItem('splitwave:boot_audio_crash_guard');
 			this.reportError(e);
 			return;
@@ -327,7 +403,6 @@ class AudioStore {
 			if (browser) window.localStorage.removeItem('splitwave:boot_audio_crash_guard');
 		}, 4000);
 		this.lastGraph = reduced;
-		this.runningPipelineId = id;
 		if (excluded.size > 0) {
 			this.startPendingReconnectLoop();
 		}
@@ -404,36 +479,47 @@ class AudioStore {
 		}
 		this.reconnectInFlight = true;
 		try {
-			const stillUnresolved = await this.unresolvedInputIds(this.fullGraph);
-			const reduced = this.buildReducedGraph(this.fullGraph, stillUnresolved);
-			const result = await reconcilePendingChange(this.pendingNodeIds, stillUnresolved, reduced, methods.reconcilePipeline, methods.startPipeline);
-			if (result !== 'applied') return;
-			this.pendingNodeIds = stillUnresolved;
-			this.lastGraph = reduced;
-			if (stillUnresolved.size === 0) this.stopPendingReconnectLoop();
+			await this.serialize(() => this.reconnectPending());
 		} finally {
 			this.reconnectInFlight = false;
 		}
 	}
 
+	private async reconnectPending(): Promise<void> {
+		// A stop or switch may have run while this was queued.
+		if (!this.isRunning || !this.fullGraph || this.pendingNodeIds.size === 0) return;
+		const stillUnresolved = await this.unresolvedInputIds(this.fullGraph);
+		const reduced = this.buildReducedGraph(this.fullGraph, stillUnresolved);
+		const result = await reconcilePendingChange(this.pendingNodeIds, stillUnresolved, reduced, methods.reconcilePipeline, methods.startPipeline);
+		if (result !== 'applied') return;
+		this.pendingNodeIds = stillUnresolved;
+		this.lastGraph = reduced;
+		if (stillUnresolved.size === 0) this.stopPendingReconnectLoop();
+	}
+
 	/** Reopens every device of the running pipeline at the current engine
 	 * sample rate and buffer size. No-op when nothing is running. */
-	async applyEngineFormat(): Promise<void> {
-		if (!this.isRunning || !this.fullGraph) return;
-		await this.restartPipeline(this.fullGraph);
+	applyEngineFormat(): Promise<void> {
+		return this.serialize(async () => {
+			if (!this.isRunning || !this.fullGraph) return;
+			await this.restart(this.fullGraph);
+		});
 	}
 
 	/** Apply a new graph to the running pipeline. Uses `reconcile_pipeline`,
 	 * which diffs the new graph and only touches what changed — input
 	 * streams stay alive across edits when their spec is unchanged.
 	 * Falls back to stop + start if the pipeline isn't running. */
-	async restartPipeline(graph: StartPipelinePayload): Promise<void> {
+	restartPipeline(pipelineId: string, graph: StartPipelinePayload): Promise<void> {
+		return this.serialize(async () => {
+			if (this.runningPipelineId !== pipelineId) return;
+			await this.restart(graph);
+		});
+	}
+
+	private async restart(graph: StartPipelinePayload): Promise<void> {
 		this.fullGraph = graph;
-		for (const id of this.pendingNodeIds) {
-			if (!graph.nodes.some((n) => n.id === id)) {
-				this.pendingNodeIds.delete(id);
-			}
-		}
+		this.pendingNodeIds = new Set([...this.pendingNodeIds].filter((id) => graph.nodes.some((n) => n.id === id)));
 		if (this.pendingNodeIds.size === 0) {
 			this.stopPendingReconnectLoop();
 		}
@@ -456,7 +542,7 @@ class AudioStore {
 				this.isRunning = false;
 				this.runningPipelineId = null;
 				this.startedAt = null;
-				await methods.stopPipeline().catch(() => {});
+				await this.stopEngine();
 				throw e;
 			}
 		} else {
@@ -465,14 +551,14 @@ class AudioStore {
 			this.isRunning = false;
 			this.runningPipelineId = null;
 			this.startedAt = null;
-			await methods.stopPipeline().catch(() => {});
+			await this.stopEngine();
 			throw reconcileErr;
 		}
 	}
 
 	private routeStartError(e: unknown): boolean {
 		const nodeId = this.chooseFileNodeIdFrom(e);
-		if (!nodeId) return false;
+		if (!nodeId || !this.editorIsLive) return false;
 		this.chooseFileNodeId = nodeId;
 		this.pendingRetryPipelineId = null;
 		return true;

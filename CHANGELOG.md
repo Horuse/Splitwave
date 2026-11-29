@@ -4,6 +4,23 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.0.0-beta.3] - 2026-11-29
+
+### Added
+
+- **Tray panel** - run, stop and switch pipelines from the menu bar (macOS) or system tray (Windows). The icon shows a dot while a pipeline runs and a warning when a device, app or file it needs is missing. Closing the window keeps Splitwave in the tray; turn it off with Keep running in the tray in Settings by @Horuse in (#88).
+- **Pipeline icons** - give a pipeline any Fluent icon from a searchable picker. It shows in the pipeline list, the editor and the tray panel by @Horuse in (#88).
+
+### Changed
+
+- Opening Splitwave a second time brings up the running window instead of a second copy by @Horuse in (#88).
+- Run in the editor becomes Stop & Run when another pipeline is playing by @Horuse in (#88).
+
+### Fixed
+
+- Fixed a memory leak from animated numbers and transitions on macOS by @Horuse in (#87).
+- Fixed edits to one pipeline reaching another pipeline that was running by @Horuse in (#88).
+
 ## [2.0.0-beta.2] - 2026-11-24
 
 ### Added

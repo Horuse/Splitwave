@@ -194,7 +194,7 @@
 	<div class="flex w-72 flex-col gap-1.5">
 		<PresetBar kind="eq" {data} onApply={applyPreset} />
 
-		<div class="overflow-hidden rounded-md border border-theme/5 bg-(--field-bg,var(--lv-1))">
+		<div class="overflow-hidden contain-paint rounded-md border border-theme/5 bg-(--field-bg,var(--lv-1))">
 			<svg viewBox="0 0 {CURVE_W} {CURVE_H}" class="block h-20 w-full" role="img" aria-label="EQ frequency response">
 				{#each dbGrid as db (db)}
 					<line x1="0" y1={dbToY(db)} x2={CURVE_W} y2={dbToY(db)} class={db === 0 ? 'stroke-neutral-500' : 'stroke-neutral-300'} stroke-width="0.5" />

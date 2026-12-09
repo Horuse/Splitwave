@@ -19,6 +19,7 @@
 <script lang="ts">
 	import { onMount, untrack } from 'svelte';
 	import { SvelteFlow, SvelteFlowProvider, type Edge, type Node } from '@xyflow/svelte';
+	import './layers.css';
 	import '@xyflow/svelte/dist/style.css';
 	import { nodeTypes } from '@splitwave/nodes/node-types';
 	import { defaultDataFor } from '@splitwave/nodes/catalog';

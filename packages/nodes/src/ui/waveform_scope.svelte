@@ -1356,7 +1356,7 @@
 
 <div
 	bind:this={wrap}
-	class="nodrag nopan nowheel relative w-full overflow-hidden contain-paint rounded-[10px] bg-[#111]"
+	class="nodrag nopan nowheel relative w-full overflow-hidden rounded-[10px] bg-[#111] contain-paint"
 	class:cursor-pointer={scrollbarHover && !scrollbarDragging}
 	class:cursor-grabbing={dragging || scrollbarDragging}
 	class:cursor-grab={pan && !dragging && !scrollbarDragging && !scrollbarHover}

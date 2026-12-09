@@ -203,7 +203,7 @@
 		{#if !isPreview}
 			<ChannelHandles nodeId={id} side="target" />
 		{/if}
-		<div bind:this={plotWrap} class="nowheel relative min-w-0 flex-1 self-stretch overflow-hidden contain-paint rounded-[10px] bg-[#111]">
+		<div bind:this={plotWrap} class="nowheel relative min-w-0 flex-1 self-stretch overflow-hidden rounded-[10px] bg-[#111] contain-paint">
 			<!-- Flat canvas for high-perf 60 FPS spectrum bars without DOM nodes -->
 			<canvas bind:this={canvas} class="pointer-events-none absolute inset-0 block h-full w-full" aria-hidden="true"></canvas>
 

@@ -17,7 +17,7 @@ export * from './separator';
 export * from './sidebar';
 export * from './scroll-area';
 export * from './knob';
-export * from './animated-number';
+export * from './number-text';
 export * from './chip';
 export * from './section-card';
 export * from './nav-tree';

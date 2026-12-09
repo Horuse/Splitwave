@@ -19,7 +19,6 @@
 	},
 	"dependencies": {
 		"@fontsource-variable/inter": "^5.2.8",
-		"@number-flow/svelte": "catalog:",
 		"class-variance-authority": "0.7.1",
 		"clsx": "^2.1.1",
 		"svelte-floating-ui": "catalog:",

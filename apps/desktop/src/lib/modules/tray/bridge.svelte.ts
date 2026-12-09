@@ -36,7 +36,6 @@ class TrayBridge {
 			isRunning: audioStore.isRunning,
 			startedAt: audioStore.startedAt,
 			waitingFor: waitingLabels(audioStore.waitingNodes, this.names),
-			animatedNumbers: appSettings.animatedNumbers,
 			busyId: this.busyId,
 			error: this.error?.runState === this.runState() ? this.error.message : null,
 			theme: this.theme

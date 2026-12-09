@@ -2,7 +2,6 @@
 	import { onMount } from 'svelte';
 	import { emitTo, listen } from '@tauri-apps/api/event';
 	import { getCurrentWindow } from '@tauri-apps/api/window';
-	import { numberAnimations } from '@splitwave/ui';
 	import { TrayPanel } from '$lib/modules/tray/ui';
 	import { methods } from '$lib/modules/tray/methods';
 	import { fade } from 'svelte/transition';
@@ -27,7 +26,6 @@
 		const stateListener = listen<TraySnapshot>(TRAY_STATE_EVENT, ({ payload }) => {
 			snapshot = payload;
 			$themeStore = payload.theme;
-			numberAnimations.enabled = payload.animatedNumbers;
 		});
 		// The panel stays mounted while hidden, so each opening asks for fresh state.
 		const focusListener = getCurrentWindow().onFocusChanged(({ payload: focused }) => {

@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { AnimatedNumber, Tooltip, smoothRadius } from '@splitwave/ui';
+	import { NumberText, Tooltip, smoothRadius } from '@splitwave/ui';
 	import Gauge from '~icons/fluent/gauge-16-filled';
 	import { formatLatencyMs as ms } from '@splitwave/nodes';
 	import { latencyStore } from '../latency.svelte';
@@ -33,7 +33,7 @@
 			{@attach smoothRadius({ variable: '--r' })}>
 			<Gauge class={['size-4', strained ? 'text-amber-600' : 'text-neutral-900']} />
 			<span class="text-xs text-neutral-1100 tabular-nums">
-				<AnimatedNumber value={path.totalMs} format={msFormat(path.totalMs)} suffix={path.hardwareIncluded ? ' ms' : '+ ms'} />
+				<NumberText value={path.totalMs} format={msFormat(path.totalMs)} suffix={path.hardwareIncluded ? ' ms' : '+ ms'} />
 			</span>
 		</span>
 		{#snippet content()}
@@ -41,7 +41,7 @@
 				<div class="flex flex-col gap-0.5">
 					<span class="text-neutral-900">Round-trip latency</span>
 					<span class="text-2xl font-semibold text-theme tabular-nums">
-						<AnimatedNumber value={path.totalMs} format={msFormat(path.totalMs)} suffix={path.hardwareIncluded ? '' : '+'} /><span
+						<NumberText value={path.totalMs} format={msFormat(path.totalMs)} suffix={path.hardwareIncluded ? '' : '+'} /><span
 							class="ml-1 text-sm font-normal text-neutral-900">
 							ms
 						</span>
@@ -78,7 +78,7 @@
 						<span class="h-1.5 flex-1 overflow-hidden rounded-full bg-(--lv-3)">
 							<span class={['block h-full', strained ? 'bg-amber-500' : 'bg-neutral-1000']} style="width: {Math.min(loadPct, 100)}%"></span>
 						</span>
-						<AnimatedNumber value={loadPct} suffix="%" class={['w-9 text-right', strained ? 'text-amber-600' : 'text-neutral-1200']} />
+						<NumberText value={loadPct} suffix="%" class={['w-9 text-right', strained ? 'text-amber-600' : 'text-neutral-1200']} />
 					</span>
 				</div>
 

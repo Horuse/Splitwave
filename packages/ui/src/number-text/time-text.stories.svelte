@@ -1,8 +1,8 @@
 <script module lang="ts">
 	import { defineMeta } from '@storybook/addon-svelte-csf';
-	import AnimatedTime from './animated-time.svelte';
+	import TimeText from './time-text.svelte';
 
-	const { Story } = defineMeta({ title: 'Data/AnimatedTime', component: AnimatedTime, tags: ['autodocs'], args: { value: 3_725_000 } });
+	const { Story } = defineMeta({ title: 'Data/TimeText', component: TimeText, tags: ['autodocs'], args: { value: 3_725_000 } });
 </script>
 
 <script lang="ts">
@@ -15,12 +15,12 @@
 
 <Story name="Static">
 	{#snippet template(args)}
-		<div class="bg-background p-6 text-3xl"><AnimatedTime {...args} /></div>
+		<div class="bg-background p-6 text-3xl"><TimeText {...args} /></div>
 	{/snippet}
 </Story>
 
 <Story name="Ticking">
 	{#snippet template()}
-		<div class="bg-background p-6 text-3xl"><AnimatedTime value={ticking} /></div>
+		<div class="bg-background p-6 text-3xl"><TimeText value={ticking} /></div>
 	{/snippet}
 </Story>

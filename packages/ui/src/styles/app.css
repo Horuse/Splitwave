@@ -18,3 +18,8 @@
 	--font-sans: 'Inter Variable', ui-sans-serif, system-ui, sans-serif;
 	--font-mono: 'Inter Variable', ui-sans-serif, system-ui, sans-serif;
 }
+
+/* Cables get their own compositing layer. A meter repaint in a node then does not repaint every cable. */
+.svelte-flow__edges {
+	will-change: transform;
+}

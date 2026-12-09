@@ -67,7 +67,7 @@
 	{#if ghost && gradient}
 		<div class="absolute inset-0 opacity-30 dark:brightness-[0.2]" style="background: {gradient};"></div>
 	{/if}
-	<div class={['absolute inset-0', fillClass]} style="background: {gradient}; clip-path: {clip};"></div>
+	<div class={['absolute inset-0', fillClass]} style="background: {gradient}; clip-path: {clip}; will-change: clip-path;"></div>
 	{#if hold != null && hold > 0}
 		<div class="absolute bg-white" style={holdStyle}></div>
 	{/if}

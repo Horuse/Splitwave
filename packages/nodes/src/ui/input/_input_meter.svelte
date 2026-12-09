@@ -76,13 +76,15 @@
 		const dt = lastTick ? Math.min((now - lastTick) / 1000, 0.1) : 0;
 		lastTick = now;
 		const n = targets.length;
-		const nextDisplays = new Array(n);
-		const nextHolds = new Array(n);
+		if (displays.length !== n) {
+			displays.length = n;
+			holds.length = n;
+		}
 		for (let i = 0; i < n; i++) {
 			const t = ampToDb(targets[i]) + dbOffset;
 			const d = displays[i] ?? -Infinity;
 			const h = holds[i] ?? -Infinity;
-			nextDisplays[i] = t > d ? t : Math.max(t, d - PEAK_FALL_DB_PER_SEC * dt);
+			displays[i] = t > d ? t : Math.max(t, d - PEAK_FALL_DB_PER_SEC * dt);
 			let newHold = h;
 			holdTimes[i] = (holdTimes[i] ?? 0) + dt;
 			if (t >= h) {
@@ -91,10 +93,8 @@
 			} else if (holdTimes[i] > HOLD_SEC) {
 				newHold = Math.max(t, h - HOLD_FALL_DB_PER_SEC * dt);
 			}
-			nextHolds[i] = newHold;
+			holds[i] = newHold;
 		}
-		displays = nextDisplays;
-		holds = nextHolds;
 	}
 
 	engine.listen<MeterTick>('audio://meter', (p) => {

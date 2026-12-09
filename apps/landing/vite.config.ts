@@ -33,7 +33,7 @@ export default defineConfig({
 	],
 	// Packages that ship .svelte source: the Svelte plugin compiles them, esbuild cannot.
 	optimizeDeps: {
-		exclude: ['@xyflow/svelte', 'svelte-portal', 'svelte-floating-ui', '@number-flow/svelte']
+		exclude: ['@xyflow/svelte', 'svelte-portal', 'svelte-floating-ui']
 	},
 	server: { allowedHosts: ['test.splitwave.app'] }
 });

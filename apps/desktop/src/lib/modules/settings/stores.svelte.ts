@@ -17,7 +17,6 @@ interface Stored {
 	pipelineSampleRate: number;
 	bufferFrames: number;
 	uiScale: number;
-	animatedNumbers: boolean;
 	closeToTray: boolean;
 }
 
@@ -33,7 +32,6 @@ const DEFAULTS: Stored = {
 	pipelineSampleRate: DEFAULT_SAMPLE_RATE,
 	bufferFrames: DEFAULT_BUFFER_FRAMES,
 	uiScale: 100,
-	animatedNumbers: true,
 	closeToTray: true
 };
 
@@ -71,7 +69,6 @@ class AppSettings {
 		(BUFFER_FRAME_PRESETS as readonly number[]).includes(this.#initial.bufferFrames) ? this.#initial.bufferFrames : DEFAULTS.bufferFrames
 	);
 	uiScale = $state(this.#initial.uiScale ?? 100);
-	animatedNumbers = $state(this.#initial.animatedNumbers ?? true);
 	closeToTray = $state(this.#initial.closeToTray);
 
 	persist(): void {
@@ -88,7 +85,6 @@ class AppSettings {
 			pipelineSampleRate,
 			bufferFrames,
 			uiScale,
-			animatedNumbers,
 			closeToTray
 		} = this;
 		window.localStorage.setItem(
@@ -105,7 +101,6 @@ class AppSettings {
 				pipelineSampleRate,
 				bufferFrames,
 				uiScale,
-				animatedNumbers,
 				closeToTray
 			})
 		);

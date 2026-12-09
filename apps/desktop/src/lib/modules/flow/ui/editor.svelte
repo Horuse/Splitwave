@@ -731,6 +731,7 @@
 			snapGrid={appSettings.snapToGrid ? [appSettings.gridSize, appSettings.gridSize] : undefined}
 			selectionOnDrag={selectLocked}
 			panOnDrag={!selectLocked}
+			onlyRenderVisibleElements
 			fitView>
 			<Background patternColor="#91919a" />
 			<ZoomControls bind:selecting={selectLocked} />

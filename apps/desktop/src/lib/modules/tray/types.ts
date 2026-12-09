@@ -30,7 +30,6 @@ export type TraySnapshot = {
 	startedAt: number | null;
 	/** Devices, apps and files the running pipeline is waiting for. */
 	waitingFor: string[];
-	animatedNumbers: boolean;
 	busyId: string | null;
 	error: string | null;
 	theme: ThemePref;

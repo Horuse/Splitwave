@@ -19,7 +19,10 @@
 	// moment an edge becomes orphaned. Poll instead of missing the transition.
 	let tick = $state(0);
 	$effect(() => {
-		const t = setInterval(() => tick++, 200);
+		const t = setInterval(() => {
+			// A hidden window does not need the check.
+			if (document.visibilityState === 'visible') tick++;
+		}, 500);
 		return () => clearInterval(t);
 	});
 

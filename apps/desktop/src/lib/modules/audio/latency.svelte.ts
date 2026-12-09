@@ -4,7 +4,7 @@ import type { NodeTiming } from '@splitwave/nodes/generated/NodeTiming';
 import { methods } from './methods';
 import { audioStore } from './stores.svelte';
 
-const POLL_MS = 500;
+const POLL_MS = 1000;
 
 /** Latest engine latency report, polled while a pipeline runs. */
 class LatencyStore {
@@ -27,6 +27,8 @@ if (browser) {
 			}
 			let cancelled = false;
 			const poll = async () => {
+				// A hidden window does not show the report.
+				if (document.visibilityState !== 'visible') return;
 				const report = await methods.getLatencyReport().catch(() => null);
 				if (!cancelled) latencyStore.report = report;
 			};

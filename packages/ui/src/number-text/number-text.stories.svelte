@@ -1,8 +1,8 @@
 <script module lang="ts">
 	import { defineMeta } from '@storybook/addon-svelte-csf';
-	import AnimatedNumber from './animated-number.svelte';
+	import NumberText from './number-text.svelte';
 
-	const { Story } = defineMeta({ title: 'Data/AnimatedNumber', component: AnimatedNumber, tags: ['autodocs'], args: { value: 9.7 } });
+	const { Story } = defineMeta({ title: 'Data/NumberText', component: NumberText, tags: ['autodocs'], args: { value: 9.7 } });
 </script>
 
 <script lang="ts">
@@ -16,13 +16,13 @@
 <Story name="Latency">
 	{#snippet template()}
 		<div class="bg-background p-6 text-3xl">
-			<AnimatedNumber {value} suffix=" ms" format={{ maximumFractionDigits: 1 }} />
+			<NumberText {value} suffix=" ms" format={{ maximumFractionDigits: 1 }} />
 		</div>
 	{/snippet}
 </Story>
 
 <Story name="Percent">
 	{#snippet template()}
-		<div class="bg-background p-6 text-3xl"><AnimatedNumber value={42} suffix="%" /></div>
+		<div class="bg-background p-6 text-3xl"><NumberText value={42} suffix="%" /></div>
 	{/snippet}
 </Story>

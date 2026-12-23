@@ -1,9 +1,11 @@
+import { ControlSignals } from './control_signals.svelte';
 import type { DeviceInfoState, DeviceVolumeState, EnginePort } from './port';
 import type { AudioApplication, AudioDevice } from './types';
 import type { EmitFn } from './demo_signal';
 
 /** A port with no engine behind it: commands do nothing and events come from `emit`. */
 export interface DemoPort extends EnginePort {
+	readonly control: ControlSignals;
 	emit: EmitFn;
 }
 
@@ -76,6 +78,7 @@ export function createDemoPort(options: { running?: boolean; os?: string } = {})
 		emit(event, payload) {
 			handlers.get(event)?.forEach((h) => h(payload));
 		},
+		control: new ControlSignals(),
 		audio: {
 			updateEffect: done,
 			setInputVolume: done,
@@ -130,8 +133,6 @@ export function createDemoPort(options: { running?: boolean; os?: string } = {})
 		openUrl: done,
 		openVirtualDevices: done,
 		confirm: async () => true,
-		registerHotkey: done,
-		unregisterHotkey: done,
 		presets: {
 			list: async () => [],
 			create: async () => {

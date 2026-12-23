@@ -2,6 +2,8 @@ import type { UnlistenFn } from '@tauri-apps/api/event';
 import { BROWSER as browser } from 'esm-env';
 import toast from 'svelte-french-toast';
 import { open, save } from '@tauri-apps/plugin-dialog';
+import { controlStore } from '$lib/modules/control/store.svelte';
+import { patchNodes, type NodePatch } from '$lib/modules/control/patches';
 import { methods } from './methods';
 import type { AudioApplication, AudioDevice, StartPipelinePayload } from './types';
 import { methods as pipelineMethods } from '$lib/modules/pipeline/methods';
@@ -247,7 +249,8 @@ class AudioStore {
 	/** Runs a pipeline, stopping whichever other one is running. Resolves to
 	 * true when the open editor has to answer a file request. */
 	activatePipeline(pipelineId: string, graph: StartPipelinePayload): Promise<boolean> {
-		return this.serialize(() => this.activate(pipelineId, graph));
+		const stamped = { ...graph, controlRevision: controlStore.revision };
+		return this.serialize(() => this.activate(pipelineId, stamped));
 	}
 
 	private async activate(pipelineId: string, graph: StartPipelinePayload): Promise<boolean> {
@@ -343,7 +346,7 @@ class AudioStore {
 				return pipelineMethods.save({ ...p, nodes, updatedAt: Date.now() });
 			})
 			.catch(() => {});
-		return { nodes: graph.nodes.map(patchNode), edges: graph.edges };
+		return { ...graph, nodes: graph.nodes.map(patchNode) };
 	}
 
 	/** Explicit user stop: unlike an engine-reported `stopped`/`error` event
@@ -384,7 +387,7 @@ class AudioStore {
 		if (!id) return;
 		const p = await pipelineMethods.get(id).catch(() => null);
 		if (!p || isFromFuture(p)) return;
-		const full: StartPipelinePayload = { nodes: p.nodes, edges: p.edges };
+		const full: StartPipelinePayload = { nodes: p.nodes, edges: p.edges, controlRevision: controlStore.revision };
 		this.fullGraph = full;
 		const excluded = appSettings.keepRunningOnDisconnect ? await this.unresolvedInputIds(full) : new Set<string>();
 		this.pendingNodeIds = excluded;
@@ -454,7 +457,7 @@ class AudioStore {
 	private buildReducedGraph(full: StartPipelinePayload, excludeIds: Set<string>): StartPipelinePayload {
 		if (excludeIds.size === 0) return full;
 		const nodes: PipelineNode[] = full.nodes.filter((n) => !excludeIds.has(n.id));
-		return pruneDanglingEdgesPayload({ nodes, edges: full.edges });
+		return pruneDanglingEdgesPayload({ ...full, nodes });
 	}
 
 	private startPendingReconnectLoop(): void {
@@ -511,9 +514,11 @@ class AudioStore {
 	 * streams stay alive across edits when their spec is unchanged.
 	 * Falls back to stop + start if the pipeline isn't running. */
 	restartPipeline(pipelineId: string, graph: StartPipelinePayload): Promise<void> {
+		// Before the wait: the control layer may move on while this is queued.
+		const stamped = { ...graph, controlRevision: controlStore.revision };
 		return this.serialize(async () => {
 			if (this.runningPipelineId !== pipelineId) return;
-			await this.restart(graph);
+			await this.restart(stamped);
 		});
 	}
 
@@ -562,6 +567,12 @@ class AudioStore {
 		this.chooseFileNodeId = nodeId;
 		this.pendingRetryPipelineId = null;
 		return true;
+	}
+
+	/** Settings the engine changed itself, so a later restart keeps them. */
+	patchGraphs(patches: NodePatch[]): void {
+		if (this.fullGraph) this.fullGraph = { ...this.fullGraph, nodes: patchNodes(this.fullGraph.nodes, patches) };
+		if (this.lastGraph) this.lastGraph = { ...this.lastGraph, nodes: patchNodes(this.lastGraph.nodes, patches) };
 	}
 
 	reportError(e: unknown): void {

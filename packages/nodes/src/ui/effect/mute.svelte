@@ -20,24 +20,17 @@
 
 	const CUE_VOLUME_DEFAULT = 40;
 
-	// Reads through the live node store rather than the `data` snapshot, which
-	// a control input's effect would otherwise have captured.
-	// `beep` swaps the spoken clip for a 0.2 s tone: a key driving the mute
-	// toggles far too often for "muted" / "unmuted" to be usable.
-	function setMuted(muted: boolean, beep = false) {
-		const current = flow.getNode(id)?.data as MuteNodeData | undefined;
-		if (!current || current.muted === muted) return;
+	function setMuted(muted: boolean) {
 		const patch = { muted };
 		flow.updateNodeData(id, patch);
 		engine.updateEffect(id, patch).catch(() => {});
-		if (current.cueEnabled && current.cueDeviceId) {
-			engine.playCue(current.cueDeviceId, muted, (current.cueVolume ?? CUE_VOLUME_DEFAULT) / 100, beep).catch(() => {});
+		if (data.cueEnabled && data.cueDeviceId) {
+			engine.playCue(data.cueDeviceId, muted, (data.cueVolume ?? CUE_VOLUME_DEFAULT) / 100).catch(() => {});
 		}
 	}
 
 	function toggle() {
-		const current = flow.getNode(id)?.data as MuteNodeData | undefined;
-		if (current) setMuted(!current.muted);
+		setMuted(!data.muted);
 	}
 
 	// A wired `open` input owns the mute: high lets the audio through, so a key
@@ -50,11 +43,6 @@
 				OPEN_HANDLE
 			);
 	let wired = $derived(open?.current != null);
-	$effect(() => {
-		const high = open?.current;
-		if (high == null) return;
-		untrack(() => setMuted(!high, true));
-	});
 
 	let cueOptions = $derived(engine.outputDevices.map((d) => ({ value: d.id, label: d.name })));
 	let cueMissing = $derived(!!data.cueDeviceId && !engine.outputDevices.some((d) => d.id === data.cueDeviceId));

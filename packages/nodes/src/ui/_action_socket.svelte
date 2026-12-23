@@ -9,10 +9,8 @@
 		nodeId: string;
 		/** The button's control input is named after it: `control:<action>`. */
 		action: string;
-		/** Runs on a rising edge, as a click would. */
-		onTrigger: () => void;
 	}
-	let { nodeId, action, onTrigger }: Props = $props();
+	let { nodeId, action }: Props = $props();
 
 	const handle = untrack(() => controlHandle(action));
 	const isPreview = getContext(PREVIEW_CTX) === true;
@@ -33,12 +31,6 @@
 		if (input?.current != null) return true;
 		const c = connection.current;
 		return c.inProgress && c.fromHandle?.type === 'source' && c.fromNode?.id !== nodeId && signalOf(c.fromHandle?.id) === 'control';
-	});
-
-	let wasHigh = false;
-	$effect(() => {
-		if (high && !wasHigh) untrack(onTrigger);
-		wasHigh = high;
 	});
 
 	// The socket rides the node's top border above its button; the button

@@ -22,9 +22,6 @@
 		"os:allow-platform",
 		"os:allow-version",
 		"os:allow-arch",
-		"os:allow-hostname",
-		"global-shortcut:allow-register",
-		"global-shortcut:allow-unregister",
-		"global-shortcut:allow-is-registered"
+		"os:allow-hostname"
 	]
 }

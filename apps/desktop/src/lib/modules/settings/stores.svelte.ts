@@ -18,6 +18,7 @@ interface Stored {
 	bufferFrames: number;
 	uiScale: number;
 	closeToTray: boolean;
+	takeOverKeys: boolean;
 }
 
 const DEFAULTS: Stored = {
@@ -32,7 +33,8 @@ const DEFAULTS: Stored = {
 	pipelineSampleRate: DEFAULT_SAMPLE_RATE,
 	bufferFrames: DEFAULT_BUFFER_FRAMES,
 	uiScale: 100,
-	closeToTray: true
+	closeToTray: true,
+	takeOverKeys: false
 };
 
 export const SNAPSHOT_LIMITS = [10, 20, 50, 100] as const;
@@ -70,6 +72,7 @@ class AppSettings {
 	);
 	uiScale = $state(this.#initial.uiScale ?? 100);
 	closeToTray = $state(this.#initial.closeToTray);
+	takeOverKeys = $state(this.#initial.takeOverKeys);
 
 	persist(): void {
 		if (!browser) return;
@@ -85,7 +88,8 @@ class AppSettings {
 			pipelineSampleRate,
 			bufferFrames,
 			uiScale,
-			closeToTray
+			closeToTray,
+			takeOverKeys
 		} = this;
 		window.localStorage.setItem(
 			KEY,
@@ -101,7 +105,8 @@ class AppSettings {
 				pipelineSampleRate,
 				bufferFrames,
 				uiScale,
-				closeToTray
+				closeToTray,
+				takeOverKeys
 			})
 		);
 	}

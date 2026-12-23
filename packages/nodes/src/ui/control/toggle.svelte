@@ -6,12 +6,14 @@
 	import Loop from '~icons/fluent/arrow-repeat-all-16-filled';
 	import ControlSocket from '../_control_socket.svelte';
 	import { CONTROL_IN, CONTROL_OUT, PREVIEW_CTX } from '../utils';
-	import { controlSignals, useControlInput } from '../state/control.svelte';
+	import { useControlInput } from '../state/control.svelte';
+	import { getEnginePort } from '../../engine';
 
 	type ToggleNodeType = Node<ToggleNodeData, 'toggle'>;
 	let { id, data }: NodeProps<ToggleNodeType> = $props();
 
 	const flow = useSvelteFlow();
+	const engine = getEnginePort();
 	const isPreview = getContext(PREVIEW_CTX) === true;
 	const input = isPreview
 		? null
@@ -24,21 +26,11 @@
 
 	function flip() {
 		const current = flow.getNode(id)?.data as ToggleNodeData | undefined;
-		if (current) flow.updateNodeData(id, { on: !current.on });
+		if (!current) return;
+		const patch = { on: !current.on };
+		flow.updateNodeData(id, patch);
+		engine.updateEffect(id, patch).catch(() => {});
 	}
-
-	// Only a rising edge flips: holding the key must not toggle twice.
-	let wasHigh = false;
-	$effect(() => {
-		const high = input?.current ?? false;
-		if (high && !wasHigh) untrack(flip);
-		wasHigh = high;
-	});
-
-	$effect(() => {
-		controlSignals.emit(id, CONTROL_OUT, on);
-		return () => controlSignals.clear(id, CONTROL_OUT);
-	});
 </script>
 
 <Wrapper label="Toggle" icon={Loop} accent="control">

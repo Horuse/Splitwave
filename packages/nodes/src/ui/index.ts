@@ -1,6 +1,7 @@
 export * from './utils';
 export { channelSelection, channelCaps } from './state/channel_selection.svelte';
-export { controlSignals, useControlInput } from './state/control.svelte';
+export { useControlInput } from './state/control.svelte';
+export { default as DemoControl } from './demo_control.svelte';
 export { default as NodeFrame } from './node.svelte';
 export { default as Handle } from './_handle.svelte';
 export { default as ChannelHandles } from './_channel_handles.svelte';

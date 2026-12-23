@@ -6,46 +6,33 @@
 	import KeyCommand from '~icons/fluent/key-command-24-regular';
 	import HotkeyBinder from './_hotkey_binder.svelte';
 	import MidiBinder from './_midi_binder.svelte';
-	import { useGlobalHotkey } from './_hotkey.svelte';
-	import { useMidiControl } from './_midi.svelte';
+	import { useMidiLearn } from './_midi.svelte';
 	import ControlSocket from '../_control_socket.svelte';
 	import { CONTROL_OUT } from '../utils';
-	import { controlSignals } from '../state/control.svelte';
+	import { getEnginePort } from '../../engine';
 
 	type KeyInputNodeType = Node<KeyInputNodeData, 'keyInput'>;
 	let { id, data }: NodeProps<KeyInputNodeType> = $props();
 
 	const flow = useSvelteFlow();
+	const engine = getEnginePort();
 
 	const SOURCES: { label: string; value: KeyInputSource }[] = [
 		{ label: 'Keyboard', value: 'keyboard' },
 		{ label: 'MIDI', value: 'midi' }
 	];
 
-	let held = $state(false);
+	let held = $derived(engine.control.isHigh(id, CONTROL_OUT));
 	let learning = $state(false);
 	let source = $derived(data.source ?? 'keyboard');
 	let hotkey = $derived(source === 'keyboard' ? data.hotkey : undefined);
 
-	const shortcut = useGlobalHotkey(
-		() => hotkey,
-		(state) => (held = state === 'Pressed')
-	);
-
-	useMidiControl(
-		() => (source === 'midi' ? data.midi : undefined),
+	useMidiLearn(
 		() => learning,
-		(midi) => set({ midi }),
-		(on) => (held = on)
+		(midi) => set({ midi })
 	);
-
-	$effect(() => {
-		controlSignals.emit(id, CONTROL_OUT, held);
-		return () => controlSignals.clear(id, CONTROL_OUT);
-	});
 
 	function set(patch: Partial<KeyInputNodeData>) {
-		held = false;
 		learning = false;
 		flow.updateNodeData(id, patch);
 	}
@@ -55,7 +42,7 @@
 	<div class="flex w-52 flex-col gap-2">
 		<Segmented class="nodrag nopan" options={SOURCES} value={source} onSelect={(next) => set({ source: next })} />
 		{#if source === 'keyboard'}
-			<HotkeyBinder {hotkey} error={shortcut.error} onChange={(next) => set({ hotkey: next })} {held} />
+			<HotkeyBinder {hotkey} error={engine.control.hotkeyError(id)} onChange={(next) => set({ hotkey: next })} {held} />
 		{:else}
 			<MidiBinder binding={data.midi} {learning} onLearn={(next) => (learning = next)} onClear={() => set({ midi: undefined })} {held} />
 		{/if}

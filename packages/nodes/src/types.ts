@@ -1,3 +1,9 @@
+import type { CycleData } from './generated/CycleData';
+import type { KeyInputData } from './generated/KeyInputData';
+import type { LevelTriggerData } from './generated/LevelTriggerData';
+import type { LogicData } from './generated/LogicData';
+import type { TimerData } from './generated/TimerData';
+import type { ToggleData } from './generated/ToggleData';
 import type { AppAudioData } from './generated/AppAudioData';
 import type { AudioFileData } from './generated/AudioFileData';
 import type { ChannelBalanceData } from './generated/ChannelBalanceData';
@@ -10,7 +16,6 @@ import type { IfData } from './generated/IfData';
 import type { LevelMeterData } from './generated/LevelMeterData';
 import type { LimiterData } from './generated/LimiterData';
 import type { LufsMeterData } from './generated/LufsMeterData';
-import type { MidiKind } from './generated/MidiKind';
 import type { WaveformData } from './generated/WaveformData';
 import type { SpectrumData } from './generated/SpectrumData';
 import type { DeclickData } from './generated/DeclickData';
@@ -33,6 +38,9 @@ import type { WebRtcCollaboratorData } from './generated/WebRtcCollaboratorData'
 export type { AiffBitDepth } from './generated/AiffBitDepth';
 export type { FlacBitDepth } from './generated/FlacBitDepth';
 export type { FlacCompression } from './generated/FlacCompression';
+export type { KeyInputSource } from './generated/KeyInputSource';
+export type { MidiBinding } from './generated/MidiBinding';
+export type { TimerMode } from './generated/TimerMode';
 export type { NetCodec } from './generated/NetCodec';
 export type { NodeKind } from './generated/NodeKind';
 export type { OpusApplication } from './generated/OpusApplication';
@@ -41,7 +49,7 @@ export type { RecordingMode } from './generated/RecordingMode';
 export type { WavBitDepth } from './generated/WavBitDepth';
 
 import type { NodeKind } from './generated/NodeKind';
-import type { LogicOp } from './logic';
+import type { LogicOp } from './generated/LogicOp';
 
 export type NodeCategory = 'input' | 'output' | 'monitor' | 'network' | 'effect' | 'control' | 'routing';
 
@@ -96,28 +104,15 @@ export type PluginNodeData = XyData<PluginData & { name?: string; vendor?: strin
 export type WebRtcCollaboratorNodeData = XyData<WebRtcCollaboratorData & { name?: string }>;
 export type NetReceiverNodeData = XyData<NetReceiverData>;
 export type NetSenderNodeData = XyData<NetSenderData>;
-// Condition nodes run in the editor only; the engine drops them with their cables.
-export type KeyInputSource = 'keyboard' | 'midi';
-/** A learned MIDI control: one note or CC on one channel of one device. */
-export interface MidiBinding {
-	device: string;
-	channel: number;
-	kind: MidiKind;
-	number: number;
-}
-export type KeyInputNodeData = XyData<{ source?: KeyInputSource; hotkey?: string; midi?: MidiBinding }>;
-export type ToggleNodeData = XyData<{ on: boolean }>;
-export type CycleNodeData = XyData<{ steps: number; step: number }>;
-export type TimerMode = 'delay' | 'repeat';
-export type TimerNodeData = XyData<{ mode: TimerMode; ms: number }>;
-export type LogicNodeData = XyData<{ op: LogicOp }>;
-// `op` combines the A and B inputs in the editor; the engine only sees `selected`.
+export type KeyInputNodeData = XyData<KeyInputData>;
+export type ToggleNodeData = XyData<ToggleData>;
+export type CycleNodeData = XyData<CycleData>;
+export type TimerNodeData = XyData<TimerData>;
+export type LogicNodeData = XyData<LogicData>;
 export type IfNodeData = XyData<IfData & { op?: LogicOp }>;
 export type SwitchNodeData = XyData<SwitchData>;
 export type SelectNodeData = XyData<SelectData>;
-// The engine only meters a Level Trigger's input; threshold and hold turn that
-// level into a control signal in the editor.
-export type LevelTriggerNodeData = XyData<{ thresholdDb: number; holdMs: number }>;
+export type LevelTriggerNodeData = XyData<LevelTriggerData>;
 
 // Compliance target is a FE-only UI hint (colours the Integrated readout) — the
 // engine has no use for it, so it lives outside the Rust LufsMeterData struct.

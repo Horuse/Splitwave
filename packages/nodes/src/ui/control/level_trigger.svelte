@@ -7,7 +7,6 @@
 	import Gauge from '~icons/fluent/gauge-16-filled';
 	import ControlPort from '../_control_port.svelte';
 	import { CONTROL_OUT } from '../utils';
-	import { controlSignals } from '../state/control.svelte';
 	import { getEnginePort } from '../../engine';
 
 	const engine = getEnginePort();
@@ -21,33 +20,17 @@
 	const DB_FLOOR = -60;
 
 	let levelDb = $state(-Infinity);
-	let high = $state(false);
-	let lastAbove = 0;
+	let high = $derived(engine.control.isHigh(nodeId, CONTROL_OUT));
 
 	function toPct(db: number): number {
 		if (!isFinite(db)) return 0;
 		return Math.max(0, Math.min(100, ((db - DB_FLOOR) / -DB_FLOOR) * 100));
 	}
 
-	// The engine meters this node's input on each tick; the gate opens at the
-	// threshold and closes only once the level has stayed under it for `holdMs`,
-	// so the gaps between words do not flicker it.
 	engine.listen<{ nodeId: string; peaks: number[] }>('audio://meter', (p) => {
 		if (p.nodeId !== nodeId) return;
-		const peak = p.peaks.length > 0 ? Math.max(...p.peaks) : 0;
+		const peak = Math.max(0, ...p.peaks);
 		levelDb = peak <= 1e-6 ? -Infinity : 20 * Math.log10(peak);
-		const now = performance.now();
-		if (levelDb >= data.thresholdDb) {
-			lastAbove = now;
-			high = true;
-		} else if (now - lastAbove > data.holdMs) {
-			high = false;
-		}
-	});
-
-	$effect(() => {
-		controlSignals.emit(nodeId, CONTROL_OUT, high);
-		return () => controlSignals.clear(nodeId, CONTROL_OUT);
 	});
 
 	function set(patch: Partial<LevelTriggerNodeData>) {

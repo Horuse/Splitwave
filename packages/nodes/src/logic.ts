@@ -1,4 +1,6 @@
-export type LogicOp = 'a' | 'not' | 'and' | 'or' | 'xor' | 'nand' | 'nor' | 'xnor';
+import type { LogicOp } from './generated/LogicOp';
+
+export type { LogicOp };
 
 export const LOGIC_OPS: { op: LogicOp; label: string; hint: string }[] = [
 	{ op: 'a', label: 'A', hint: 'A as it is' },

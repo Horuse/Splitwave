@@ -1,4 +1,3 @@
-import { untrack } from 'svelte';
 import type { useSvelteFlow } from '@xyflow/svelte';
 import { parsePort, selectHandle } from '../utils';
 import { useControlInput } from '../state/control.svelte';
@@ -7,19 +6,9 @@ export const MIN_BRANCHES = 2;
 export const MAX_BRANCHES = 8;
 
 /** One `select k` trigger per branch a Switch or Select can grow to; hooks are
- * fixed at mount. A rising edge on trigger k picks branch k, so a held key
- * never fights a later press. */
-export function useBranchTriggers(nodeId: string, live: boolean, count: () => number, pick: (k: number) => void) {
+ * fixed at mount. */
+export function useBranchTriggers(nodeId: string, live: boolean) {
 	const triggers = live ? Array.from({ length: MAX_BRANCHES }, (_, i) => useControlInput(nodeId, selectHandle(i + 1))) : [];
-	const wasHigh: boolean[] = Array(MAX_BRANCHES).fill(false);
-	$effect(() => {
-		const n = count();
-		triggers.forEach((t, i) => {
-			const high = t.current ?? false;
-			if (high && !wasHigh[i] && i < n) untrack(() => pick(i + 1));
-			wasHigh[i] = high;
-		});
-	});
 	return {
 		high(k: number): boolean {
 			return triggers[k - 1]?.current ?? false;

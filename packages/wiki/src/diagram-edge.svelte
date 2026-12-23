@@ -1,6 +1,9 @@
 <script lang="ts">
 	import { BaseEdge, getBezierPath, type EdgeProps } from '@xyflow/svelte';
-	import { CONTROL_DASH, controlSignals, darken, handleColor, signalOf } from '@splitwave/nodes/ui';
+	import { CONTROL_DASH, darken, handleColor, signalOf } from '@splitwave/nodes/ui';
+	import { getEnginePort } from '@splitwave/nodes/engine';
+
+	const engine = getEnginePort();
 
 	let { id, source, sourceX, sourceY, targetX, targetY, sourcePosition, targetPosition, sourceHandleId }: EdgeProps = $props();
 
@@ -9,7 +12,7 @@
 
 	// Same look as the editor's cable: channel colour, pins on audio ends, dashed control.
 	let control = $derived(signalOf(sourceHandleId) === 'control');
-	let live = $derived(control && !!sourceHandleId && controlSignals.read(source, sourceHandleId));
+	let live = $derived(control && !!sourceHandleId && engine.control.isHigh(source, sourceHandleId));
 	let color = $derived(live ? 'var(--color-signal)' : handleColor(sourceHandleId));
 	let path = $derived(getBezierPath({ sourceX, sourceY, sourcePosition, targetX, targetY, targetPosition })[0]);
 </script>

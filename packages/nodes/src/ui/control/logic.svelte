@@ -9,7 +9,7 @@
 	import GateGlyph from './_gate_glyph.svelte';
 	import { A_HANDLE, B_HANDLE, CONTROL_OUT, PREVIEW_CTX } from '../utils';
 	import { evaluate, LOGIC_OPS, usesB, type LogicOp } from '@splitwave/nodes';
-	import { controlSignals, useControlInput } from '../state/control.svelte';
+	import { useControlInput } from '../state/control.svelte';
 
 	type LogicNodeType = Node<LogicNodeData, 'logic'>;
 	let { id, data }: NodeProps<LogicNodeType> = $props();
@@ -33,11 +33,6 @@
 	let a = $derived(inA?.current ?? false);
 	let b = $derived(inB?.current ?? false);
 	let out = $derived(evaluate(op, a, b));
-
-	$effect(() => {
-		controlSignals.emit(nodeId, CONTROL_OUT, out);
-		return () => controlSignals.clear(nodeId, CONTROL_OUT);
-	});
 
 	function setOp(next: LogicOp) {
 		// A one-input operator hides B, so a cable left there would dangle.

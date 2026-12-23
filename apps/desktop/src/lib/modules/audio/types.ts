@@ -65,4 +65,6 @@ export interface StartPipelinePayload {
 	nodes: PipelineNode[];
 	edges: PipelineEdge[];
 	sampleRate?: number;
+	/** `controlStore.revision` when the graph was drawn up. */
+	controlRevision?: number;
 }

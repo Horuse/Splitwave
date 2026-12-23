@@ -2,11 +2,11 @@ import type { EnginePort } from '@splitwave/nodes/engine';
 import { open, save } from '@tauri-apps/plugin-dialog';
 import { openUrl, revealItemInDir } from '@tauri-apps/plugin-opener';
 import { platform } from '@tauri-apps/plugin-os';
-import { register, unregister } from '@tauri-apps/plugin-global-shortcut';
 import { goto } from '$app/navigation';
 import { tauriListen } from '$lib/utils/tauri_event';
 import { appSettings } from '$lib/modules/settings/stores.svelte';
 import { pipelineStore } from '$lib/modules/pipeline/stores.svelte';
+import { controlStore } from '$lib/modules/control/store.svelte';
 import { methods } from './methods';
 import { audioStore } from './stores.svelte';
 import { latencyStore } from './latency.svelte';
@@ -33,6 +33,7 @@ export const appEnginePort: EnginePort = {
 	updateEffect: (nodeId, patch) => methods.updateEffect(nodeId, patch),
 	listen: (event, handler) => tauriListen(event, handler),
 	audio: methods,
+	control: controlStore.signals,
 
 	get inputDevices() {
 		return audioStore.inputDevices;
@@ -82,8 +83,6 @@ export const appEnginePort: EnginePort = {
 	openUrl: (url) => openUrl(url),
 	openVirtualDevices: () => goto('/virtual-devices'),
 	confirm: (title, options) => modalManager.open(title, ConfirmModal, { ...options }),
-	registerHotkey: (key, onEvent) => register(key, (e) => onEvent(e.state)),
-	unregisterHotkey: (key) => unregister(key),
 
 	presets: {
 		list: (kind) => presetMethods.list(kind),

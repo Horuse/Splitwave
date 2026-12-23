@@ -1,6 +1,7 @@
 mod audio;
 pub mod commands;
 mod error;
+mod keys;
 mod logs;
 mod midi;
 mod native_crash;
@@ -435,6 +436,8 @@ pub fn run() {
             commands::stop_pipeline,
             commands::reconcile_pipeline,
             commands::update_effect,
+            commands::control_snapshot,
+            commands::set_keys_taken_over,
             commands::seek_audio_file,
             commands::set_audio_file_loop,
             commands::set_audio_file_paused,

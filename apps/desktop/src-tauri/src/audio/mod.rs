@@ -1,6 +1,7 @@
 pub mod adaptive_depth;
 pub mod capture;
 pub mod clock;
+pub mod control;
 pub mod device;
 pub mod drift_loop;
 pub mod effects;

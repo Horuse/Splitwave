@@ -19,6 +19,8 @@ use std::sync::Arc;
 use rtrb::Producer;
 use tracing::{info, warn};
 
+use crate::audio::control::eval::{FileAction, StatePatch};
+use crate::audio::control::runtime::ControlCommand;
 use crate::audio::effects::{
     EffectControl, EffectRegistry, GrHandle, LufsHandle, MeterHandle, WaveformHandle,
 };
@@ -82,6 +84,9 @@ pub struct OutputHealth {
     pub block_frames: usize,
     pub sample_rate: u32,
 }
+
+/// How far a file player's skip buttons jump.
+const SKIP_SECONDS: i64 = 5;
 
 /// Longest a hot swap waits for its fresh bridges to collect a block. Only an
 /// input that delivers nothing (paused, or a quiet tap) waits this long.
@@ -388,6 +393,53 @@ impl ActivePipeline {
             }
             if let Some(reader) = state._handle.audio_file_reader() {
                 reader.wake();
+            }
+        }
+    }
+
+    /// Carries out what the control layer decided.
+    pub fn control(&mut self, command: &ControlCommand) {
+        match command {
+            ControlCommand::State(node_id, patch) => {
+                // A rebuild starts from `current`, which must not bring an old
+                // setting back.
+                if let Some(graph) = &mut self.current {
+                    graph.set_control_state(node_id, *patch);
+                }
+                match patch {
+                    StatePatch::Selected(k) => {
+                        self.update_effect(node_id, &serde_json::json!({ "selected": k }));
+                    }
+                    StatePatch::Muted(muted) => {
+                        self.update_effect(node_id, &serde_json::json!({ "muted": muted }));
+                    }
+                    StatePatch::LoopEnabled(on) => self.set_audio_file_loop(node_id, *on),
+                    StatePatch::On(_) | StatePatch::Step(_) => {}
+                }
+            }
+            ControlCommand::File(node_id, action) => match action {
+                FileAction::Play => {
+                    let paused = self
+                        .inputs
+                        .get(node_id)
+                        .and_then(|s| s.paused.as_ref())
+                        .is_some_and(|p| p.load(Ordering::SeqCst));
+                    self.set_audio_file_paused(node_id, !paused);
+                }
+                FileAction::Stop => {
+                    self.seek_audio_file(node_id, 0);
+                    self.set_audio_file_paused(node_id, true);
+                }
+                FileAction::Back => self.skip_audio_file(node_id, -SKIP_SECONDS),
+                FileAction::Forward => self.skip_audio_file(node_id, SKIP_SECONDS),
+            },
+        }
+    }
+
+    fn skip_audio_file(&self, node_id: &str, seconds: i64) {
+        if let Some(state) = self.inputs.get(node_id) {
+            if let Some(reader) = state._handle.audio_file_reader() {
+                self.seek_audio_file(node_id, reader.skip_target(seconds));
             }
         }
     }
@@ -1801,6 +1853,7 @@ mod tests {
         GraphSpec {
             sample_rate: None,
             buffer_frames: None,
+            control_revision: None,
             nodes: vec![mic("m"), gain_node("g", 0.0), speaker("s")],
             edges: vec![edge("e1", "m", "g"), edge("e2", "g", "s")],
         }
@@ -1817,6 +1870,8 @@ mod tests {
             outputs: Vec::new(),
             effects: Vec::new(),
             edges: Vec::new(),
+            control: Default::default(),
+            control_revision: None,
             sample_rate: 48_000,
             buffer_frames: 256,
         };
@@ -1826,6 +1881,7 @@ mod tests {
         let g = GraphSpec {
             sample_rate: None,
             buffer_frames: None,
+            control_revision: None,
             nodes: vec![
                 mic("m"),
                 speaker("s"),

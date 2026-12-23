@@ -10,6 +10,8 @@ use std::time::Duration;
 use tauri::{AppHandle, Emitter};
 use tracing::{error, info, warn};
 
+use crate::audio::control::eval::StatePatch;
+use crate::audio::control::runtime::{ControlCommand, ControlLayer};
 use crate::audio::graph::ValidGraph;
 use crate::audio::pipeline::{self, ActivePipeline};
 use crate::error::{AppError, AppResult};
@@ -70,6 +72,8 @@ pub enum Command {
         scalar: f32,
         reply: Sender<AppResult<()>>,
     },
+    /// A decision of the control layer. No reply: its thread never waits here.
+    Control(ControlCommand),
     IsRunning {
         reply: Sender<bool>,
     },
@@ -83,6 +87,8 @@ pub fn run(rx: Receiver<Command>) {
     info!("audio thread started");
     let mut active: Option<ActivePipeline> = None;
     let mut host_app: Option<AppHandle> = None;
+    // Lives and dies with `active`.
+    let mut control: Option<ControlLayer> = None;
 
     loop {
         let cmd = match rx.recv_timeout(CALLBACK_CHECK) {
@@ -92,6 +98,7 @@ pub fn run(rx: Receiver<Command>) {
                     if let Err(e) = p.fit_speaker_callbacks(pipeline::Host::app(app.clone())) {
                         error!(error = %e, "speaker rebuild failed, clearing active pipeline");
                         active = None;
+                        control = None;
                         let _ = app.emit(STATE_EVENT, serde_json::json!({ "kind": "stopped" }));
                     }
                 }
@@ -100,15 +107,26 @@ pub fn run(rx: Receiver<Command>) {
             Err(RecvTimeoutError::Disconnected) => break,
         };
         match cmd {
-            Command::Start { graph, app, reply } => {
+            Command::Start {
+                mut graph,
+                app,
+                reply,
+            } => {
                 if active.is_some() {
                     warn!("start ignored: pipeline already running");
                     let _ = reply.send(Err(AppError::AlreadyRunning));
                     continue;
                 }
                 host_app = Some(app.clone());
+                let layer = ControlLayer::start(app.clone());
+                let states = layer.apply(graph.control.clone(), None);
+                for (id, patch) in &states {
+                    graph.set_control_state(id, *patch);
+                }
                 match pipeline::build(&graph, pipeline::Host::app(app)) {
-                    Ok(p) => {
+                    Ok(mut p) => {
+                        settle(&mut p, states);
+                        control = Some(layer);
                         info!("pipeline built and running");
                         active = Some(p);
                         let _ = reply.send(Ok(()));
@@ -120,6 +138,7 @@ pub fn run(rx: Receiver<Command>) {
                 }
             }
             Command::Stop { reply } => {
+                control = None;
                 if active.take().is_none() {
                     info!("stop: pipeline was already idle");
                 } else {
@@ -127,15 +146,29 @@ pub fn run(rx: Receiver<Command>) {
                 }
                 let _ = reply.send(Ok(()));
             }
-            Command::Reconcile { graph, app, reply } => match active.as_mut() {
+            Command::Reconcile {
+                mut graph,
+                app,
+                reply,
+            } => match active.as_mut() {
                 None => {
                     let _ = reply.send(Err(AppError::NotRunning));
                 }
                 Some(p) => {
+                    let states = control.as_ref().map_or_else(Vec::new, |c| {
+                        c.apply(graph.control.clone(), graph.control_revision)
+                    });
+                    for (id, patch) in &states {
+                        graph.set_control_state(id, *patch);
+                    }
                     let r = p.reconcile(&graph, pipeline::Host::app(app.clone()));
+                    if r.is_ok() {
+                        settle(p, states);
+                    }
                     if let Err(e) = &r {
                         error!(error = %e, "reconcile failed, clearing active pipeline");
                         active = None;
+                        control = None;
                         let _ = app.emit(STATE_EVENT, serde_json::json!({ "kind": "stopped" }));
                     }
                     let _ = reply.send(r);
@@ -148,6 +181,11 @@ pub fn run(rx: Receiver<Command>) {
             } => {
                 if let Some(p) = &active {
                     p.update_effect(&node_id, &data);
+                }
+                if let Some(c) = &control {
+                    for patch in StatePatch::read(&data) {
+                        c.set(&node_id, patch);
+                    }
                 }
                 let _ = reply.send(Ok(()));
             }
@@ -168,6 +206,9 @@ pub fn run(rx: Receiver<Command>) {
             } => {
                 if let Some(p) = &active {
                     p.set_audio_file_loop(&node_id, enabled);
+                }
+                if let Some(c) = &control {
+                    c.set(&node_id, StatePatch::LoopEnabled(enabled));
                 }
                 let _ = reply.send(Ok(()));
             }
@@ -191,6 +232,11 @@ pub fn run(rx: Receiver<Command>) {
                 }
                 let _ = reply.send(Ok(()));
             }
+            Command::Control(command) => {
+                if let Some(p) = &mut active {
+                    p.control(&command);
+                }
+            }
             Command::IsRunning { reply } => {
                 let _ = reply.send(active.is_some());
             }
@@ -205,6 +251,14 @@ pub fn run(rx: Receiver<Command>) {
     }
 
     info!("audio thread stopped");
+}
+
+/// Live controls outlive a rebuild, and a fresh file reader starts without its
+/// loop, so what the control layer holds is written over both.
+fn settle(p: &mut ActivePipeline, states: Vec<(String, StatePatch)>) {
+    for (id, patch) in states {
+        p.control(&ControlCommand::State(id, patch));
+    }
 }
 
 #[cfg(test)]

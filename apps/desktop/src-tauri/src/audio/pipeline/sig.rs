@@ -251,6 +251,7 @@ mod tests {
         GraphSpec {
             sample_rate: None,
             buffer_frames: None,
+            control_revision: None,
             nodes: vec![mic("m"), gain_node("g", gain_db), speaker("s")],
             edges: vec![edge("e1", "m", "g"), edge("e2", "g", "s")],
         }
@@ -265,6 +266,7 @@ mod tests {
         let g = GraphSpec {
             sample_rate: None,
             buffer_frames: None,
+            control_revision: None,
             nodes: vec![
                 mic("m"),
                 gain_node("a", 0.0),
@@ -304,6 +306,7 @@ mod tests {
         let with_bypass = GraphSpec {
             sample_rate: None,
             buffer_frames: None,
+            control_revision: None,
             nodes: vec![
                 mic("m"),
                 node(
@@ -328,6 +331,7 @@ mod tests {
             GraphSpec {
                 sample_rate: None,
                 buffer_frames: None,
+                control_revision: None,
                 nodes: vec![
                     mic("m"),
                     node(
@@ -358,6 +362,7 @@ mod tests {
             GraphSpec {
                 sample_rate: None,
                 buffer_frames: None,
+                control_revision: None,
                 nodes: vec![
                     mic("m"),
                     node(
@@ -390,6 +395,7 @@ mod tests {
             GraphSpec {
                 sample_rate: None,
                 buffer_frames: None,
+                control_revision: None,
                 nodes: vec![
                     node(
                         "p",
@@ -414,6 +420,7 @@ mod tests {
         let other_path = GraphSpec {
             sample_rate: None,
             buffer_frames: None,
+            control_revision: None,
             nodes: vec![
                 node(
                     "p",
@@ -463,6 +470,7 @@ mod tests {
         let g = GraphSpec {
             sample_rate: None,
             buffer_frames: None,
+            control_revision: None,
             nodes: vec![
                 mic("m1"),
                 mic("m2"),
@@ -566,6 +574,7 @@ mod tests {
                 GraphSpec {
                     sample_rate: None,
                     buffer_frames: None,
+                    control_revision: None,
                     nodes: vec![mic("m"), node("fx", kind.clone(), data), speaker("s")],
                     edges: vec![edge("e1", "m", "fx"), edge("e2", "fx", "s")],
                 }

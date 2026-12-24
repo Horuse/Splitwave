@@ -24,7 +24,7 @@ A node is exactly one of seven things:
 - **Output** — consumes audio: speakers, recording, virtual device.
 - **Monitor** — observes audio, does not transform it: Level Meter, EBU R128 LUFS Meter, Waveform, Spectrum.
 - **Network** — moves audio over the network: WebRTC collaborator, net receiver/sender.
-- **Control** — carries control signals, not audio: Key Input, Toggle, Cycle, Timer, Logic. Its cables are dashed and its sockets diamonds; it drives other nodes through their control inputs (such as a Mute's `open`).
+- **Control** — carries control signals, not audio: Key Input, Toggle, Cycle, Timer, Logic. Its cables are dashed and its sockets diamonds; it drives other nodes through their control inputs (such as a Mute's `open`). Its logic runs in the engine (`audio/control/eval.rs`), never in a node component; a component only shows signals and sends clicks. A change there goes into its TypeScript twin and `packages/nodes/fixtures/control.json` too.
 - **Routing** — decides where audio goes, driven by control signals: If, Switch, Select pick a path, Mute lets it through or stops it. Audio passes through it, so it is not a control node.
 
 If a node produces a transformed mono signal from several sources, it is an **effect**, not an input. A node that does "input" things and "effect" things at once is a design smell — split it or pick the dominant category.

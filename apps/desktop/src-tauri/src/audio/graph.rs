@@ -4,6 +4,8 @@ use std::net::{IpAddr, SocketAddr};
 use serde::Deserialize;
 use ts_rs::TS;
 
+use crate::audio::control::eval::StatePatch;
+use crate::audio::control::spec::ControlSpec;
 use crate::audio::port::{AudioPort, Port};
 use crate::error::{AppError, AppResult};
 
@@ -18,6 +20,9 @@ pub struct GraphSpec {
     /// graph renders per callback.
     #[serde(default)]
     pub buffer_frames: Option<u32>,
+    /// The last control-layer change the UI had seen when it drew this graph.
+    #[serde(default)]
+    pub control_revision: Option<u64>,
 }
 
 /// Engine buffer sizes the settings offer. Powers of two, so device buffers,
@@ -169,7 +174,7 @@ pub enum NodeCategory {
     Input,
     Output,
     Effect,
-    /// Evaluated by the frontend; the engine never sees these nodes.
+    /// Run by `audio::control`; the audio graph never sees these nodes.
     Control,
 }
 
@@ -827,6 +832,8 @@ pub struct ValidGraph {
     pub outputs: Vec<ValidOutput>,
     pub effects: Vec<ValidEffect>,
     pub edges: Vec<ValidEdge>,
+    pub control: ControlSpec,
+    pub control_revision: Option<u64>,
     pub sample_rate: u32,
     pub buffer_frames: u32,
 }
@@ -1213,9 +1220,34 @@ impl GraphSpec {
             outputs,
             effects,
             edges,
+            control: ControlSpec::read(&self.nodes, &self.edges)?,
+            control_revision: self.control_revision,
             sample_rate,
             buffer_frames,
         })
+    }
+}
+
+impl ValidGraph {
+    /// Builds a gate or a Mute as the control layer holds it, not as the graph
+    /// was drawn.
+    pub fn set_control_state(&mut self, node_id: &str, patch: StatePatch) {
+        for e in &mut self.effects {
+            let EffectSpec::Mute(d) = &mut e.spec else {
+                continue;
+            };
+            match patch {
+                StatePatch::Muted(muted) if e.id == node_id => d.muted = muted,
+                StatePatch::Selected(k) => {
+                    let gate = (1..=MAX_SWITCH_OUTPUTS)
+                        .find(|g| e.id == branch_gate_id(node_id, *g as usize));
+                    if let Some(gate) = gate {
+                        d.muted = gate != k;
+                    }
+                }
+                _ => {}
+            }
+        }
     }
 }
 
@@ -1577,7 +1609,7 @@ fn effect_from_node(n: &RoleNode<'_>) -> AppResult<EffectSpec> {
     })
 }
 
-fn parse<T: for<'de> Deserialize<'de>>(value: &serde_json::Value, ctx: &str) -> AppResult<T> {
+pub fn parse<T: for<'de> Deserialize<'de>>(value: &serde_json::Value, ctx: &str) -> AppResult<T> {
     serde_json::from_value::<T>(value.clone())
         .map_err(|e| AppError::Validation(format!("invalid {ctx} data: {e}")))
 }
@@ -1728,6 +1760,7 @@ mod tests {
             let g = GraphSpec {
                 sample_rate: None,
                 buffer_frames: None,
+                control_revision: None,
                 nodes: vec![mic("m"), speaker("s")],
                 edges: vec![edge("e", "m", sh, "s", th)],
             };
@@ -1740,6 +1773,7 @@ mod tests {
         let g = GraphSpec {
             sample_rate: None,
             buffer_frames: None,
+            control_revision: None,
             nodes: vec![
                 mic("m"),
                 gain_node("g"),
@@ -1757,6 +1791,8 @@ mod tests {
         let v = g.validate().expect("control nodes are ignored");
         assert_eq!(v.effects.len(), 1);
         assert_eq!(v.edges.len(), 2);
+        assert_eq!(v.control.nodes.len(), 2);
+        assert_eq!(v.control.cables.len(), 2);
     }
 
     fn switch(id: &str, outputs: u32, selected: u32) -> NodeSpec {
@@ -1772,6 +1808,7 @@ mod tests {
         let g = GraphSpec {
             sample_rate: None,
             buffer_frames: None,
+            control_revision: None,
             nodes: vec![mic("m"), switch("sw", 3, 2), gain_node("g"), speaker("s")],
             edges: vec![
                 edge("in", "m", "audio:ch1", "sw", "audio:ch1"),
@@ -1805,6 +1842,7 @@ mod tests {
         let g = GraphSpec {
             sample_rate: None,
             buffer_frames: None,
+            control_revision: None,
             nodes: vec![
                 mic("a"),
                 mic("b"),
@@ -1849,6 +1887,7 @@ mod tests {
         let g = GraphSpec {
             sample_rate: None,
             buffer_frames: None,
+            control_revision: None,
             nodes: vec![
                 mic("m"),
                 node("lt", NodeKind::LevelTrigger, serde_json::json!({})),
@@ -1866,6 +1905,7 @@ mod tests {
         let g = GraphSpec {
             sample_rate: None,
             buffer_frames: None,
+            control_revision: None,
             nodes: vec![
                 mic("a"),
                 node(
@@ -1889,6 +1929,7 @@ mod tests {
             let g = GraphSpec {
                 sample_rate: None,
                 buffer_frames: None,
+                control_revision: None,
                 nodes: vec![mic("m"), switch("sw", 3, 1), speaker("s")],
                 edges: vec![
                     edge("in", "m", "audio:ch1", "sw", "audio:ch1"),
@@ -1905,6 +1946,7 @@ mod tests {
             let g = GraphSpec {
                 sample_rate: None,
                 buffer_frames: None,
+                control_revision: None,
                 nodes: vec![mic("m"), switch("sw", outputs, selected), speaker("s")],
                 edges: vec![edge("e", "m", "audio:main", "s", "audio:main")],
             };
@@ -1917,6 +1959,7 @@ mod tests {
         let g = GraphSpec {
             sample_rate: None,
             buffer_frames: None,
+            control_revision: None,
             nodes: vec![mic("m"), speaker("s")],
             edges: vec![edge("e", "m", "audio:branch1:ch1", "s", "audio:ch1")],
         };
@@ -1928,6 +1971,7 @@ mod tests {
         let g = GraphSpec {
             sample_rate: None,
             buffer_frames: None,
+            control_revision: None,
             nodes: vec![
                 mic("m"),
                 speaker("s"),
@@ -1952,6 +1996,7 @@ mod tests {
         let g = GraphSpec {
             sample_rate: None,
             buffer_frames: None,
+            control_revision: None,
             nodes: vec![mic("m"), collab("w")],
             edges: vec![edge("e", "m", "audio:main", "w", "audio:ch1")],
         };
@@ -1976,6 +2021,7 @@ mod tests {
         let g = GraphSpec {
             sample_rate: None,
             buffer_frames: None,
+            control_revision: None,
             nodes: vec![collab("w"), speaker("s")],
             edges: vec![edge("e", "w", "audio:peer:p:0", "s", "audio:main")],
         };
@@ -1998,6 +2044,7 @@ mod tests {
         let g = GraphSpec {
             sample_rate: None,
             buffer_frames: None,
+            control_revision: None,
             nodes: vec![mic("m"), collab("w"), speaker("s")],
             edges: vec![
                 edge("e1", "m", "audio:main", "w", "audio:ch1"),
@@ -2016,6 +2063,7 @@ mod tests {
         let g = GraphSpec {
             sample_rate: None,
             buffer_frames: None,
+            control_revision: None,
             nodes: vec![collab("w")],
             edges: vec![],
         };
@@ -2031,6 +2079,7 @@ mod tests {
         let g = GraphSpec {
             sample_rate: None,
             buffer_frames: None,
+            control_revision: None,
             nodes: vec![speaker("s")],
             edges: vec![],
         };
@@ -2049,6 +2098,7 @@ mod tests {
         let g = GraphSpec {
             sample_rate: None,
             buffer_frames: None,
+            control_revision: None,
             nodes: vec![gain("g"), speaker("s")],
             edges: vec![edge("e", "g", "audio:main", "s", "audio:main")],
         };
@@ -2068,6 +2118,7 @@ mod tests {
         let g = GraphSpec {
             sample_rate: None,
             buffer_frames: None,
+            control_revision: None,
             nodes: vec![speaker("s")],
             edges: vec![],
         };
@@ -2094,6 +2145,7 @@ mod tests {
         let g = GraphSpec {
             sample_rate: None,
             buffer_frames: None,
+            control_revision: None,
             nodes: vec![speaker("s")],
             edges: vec![],
         };
@@ -2106,6 +2158,7 @@ mod tests {
             let g = GraphSpec {
                 sample_rate: None,
                 buffer_frames: Some(n),
+                control_revision: None,
                 nodes: vec![speaker("s")],
                 edges: vec![],
             };
@@ -2123,6 +2176,7 @@ mod tests {
             let g = GraphSpec {
                 sample_rate: None,
                 buffer_frames: Some(n),
+                control_revision: None,
                 nodes: vec![speaker("s")],
                 edges: vec![],
             };
@@ -2136,6 +2190,7 @@ mod tests {
             let g = GraphSpec {
                 sample_rate: Some(sr),
                 buffer_frames: None,
+                control_revision: None,
                 nodes: vec![speaker("s")],
                 edges: vec![],
             };
@@ -2150,6 +2205,7 @@ mod tests {
             let g = GraphSpec {
                 sample_rate: Some(sr),
                 buffer_frames: None,
+                control_revision: None,
                 nodes: vec![speaker("s")],
                 edges: vec![],
             };
@@ -2162,6 +2218,7 @@ mod tests {
         let g = GraphSpec {
             sample_rate: None,
             buffer_frames: None,
+            control_revision: None,
             nodes: vec![mic("m")],
             edges: vec![edge("e", "m", "audio:main", "ghost", "audio:main")],
         };
@@ -2173,6 +2230,7 @@ mod tests {
         let duplicate_nodes = GraphSpec {
             sample_rate: None,
             buffer_frames: None,
+            control_revision: None,
             nodes: vec![mic("same"), speaker("same")],
             edges: vec![],
         };
@@ -2182,6 +2240,7 @@ mod tests {
         let duplicate_edges = GraphSpec {
             sample_rate: None,
             buffer_frames: None,
+            control_revision: None,
             nodes: vec![mic("m"), speaker("s")],
             edges: vec![
                 edge("same", "m", "audio:main", "s", "audio:ch1"),
@@ -2197,6 +2256,7 @@ mod tests {
         let g = GraphSpec {
             sample_rate: None,
             buffer_frames: None,
+            control_revision: None,
             nodes: vec![mic("m"), mic("m2")],
             edges: vec![edge("e", "m", "audio:main", "m2", "audio:main")],
         };
@@ -2209,6 +2269,7 @@ mod tests {
         let g = GraphSpec {
             sample_rate: None,
             buffer_frames: None,
+            control_revision: None,
             nodes: vec![speaker("s"), speaker("s2")],
             edges: vec![edge("e", "s", "audio:main", "s2", "audio:main")],
         };
@@ -2223,6 +2284,7 @@ mod tests {
         let g = GraphSpec {
             sample_rate: None,
             buffer_frames: None,
+            control_revision: None,
             nodes: vec![mic("m"), gain_node("g")],
             edges: vec![edge("e", "m", "audio:main", "g", "audio:main")],
         };
@@ -2235,6 +2297,7 @@ mod tests {
         let g = GraphSpec {
             sample_rate: None,
             buffer_frames: None,
+            control_revision: None,
             nodes: vec![mic("m"), gain_node("g1"), gain_node("g2"), speaker("s")],
             edges: vec![
                 edge("e1", "m", "audio:main", "g1", "audio:main"),
@@ -2254,6 +2317,7 @@ mod tests {
         let g = GraphSpec {
             sample_rate: None,
             buffer_frames: None,
+            control_revision: None,
             nodes: vec![mic_node, speaker("s")],
             edges: vec![edge("e", "m", "audio:main", "s", "audio:main")],
         };
@@ -2268,6 +2332,7 @@ mod tests {
         let g = GraphSpec {
             sample_rate: None,
             buffer_frames: None,
+            control_revision: None,
             nodes: vec![mic_node, mic("m2"), speaker("s")],
             edges: vec![edge("e1", "m2", "audio:main", "s", "audio:main")],
         };
@@ -2283,6 +2348,7 @@ mod tests {
         let g = GraphSpec {
             sample_rate: None,
             buffer_frames: None,
+            control_revision: None,
             nodes: vec![mic("m"), sp, speaker("s2")],
             edges: vec![edge("e2", "m", "audio:main", "s2", "audio:main")],
         };
@@ -2298,6 +2364,7 @@ mod tests {
         let g = GraphSpec {
             sample_rate: None,
             buffer_frames: None,
+            control_revision: None,
             nodes: vec![mic("m"), sp],
             edges: vec![edge("e", "m", "audio:main", "s", "audio:main")],
         };
@@ -2311,6 +2378,7 @@ mod tests {
         let g = GraphSpec {
             sample_rate: None,
             buffer_frames: None,
+            control_revision: None,
             nodes: vec![sys, speaker("s")],
             edges: vec![edge("e", "sys", "audio:main", "s", "audio:main")],
         };
@@ -2339,6 +2407,7 @@ mod tests {
         let g = GraphSpec {
             sample_rate: None,
             buffer_frames: None,
+            control_revision: None,
             nodes: vec![mic("m"), rec],
             edges: vec![edge("e", "m", "audio:main", "rec", "audio:main")],
         };
@@ -2362,6 +2431,7 @@ mod tests {
         let g = GraphSpec {
             sample_rate: None,
             buffer_frames: None,
+            control_revision: None,
             nodes: vec![mic("m"), rec],
             edges: vec![edge("e", "m", "audio:main", "rec", "audio:main")],
         };
@@ -2384,6 +2454,7 @@ mod tests {
         let g = GraphSpec {
             sample_rate: None,
             buffer_frames: None,
+            control_revision: None,
             nodes: vec![mic("m"), rec],
             edges: vec![edge("e", "m", "audio:main", "rec", "audio:main")],
         };
@@ -2408,6 +2479,7 @@ mod tests {
             let g = GraphSpec {
                 sample_rate: None,
                 buffer_frames: None,
+                control_revision: None,
                 nodes: vec![mic("m"), rec],
                 edges: vec![edge("e", "m", "audio:main", "rec", "audio:main")],
             };
@@ -2427,6 +2499,7 @@ mod tests {
             let g = GraphSpec {
                 sample_rate: None,
                 buffer_frames: None,
+                control_revision: None,
                 nodes: vec![mic("m"), rec],
                 edges: vec![edge("e", "m", "audio:main", "rec", "audio:main")],
             };
@@ -2450,6 +2523,7 @@ mod tests {
         let g = GraphSpec {
             sample_rate: None,
             buffer_frames: None,
+            control_revision: None,
             nodes: vec![mic("m"), rec],
             edges: vec![edge("e", "m", "audio:main", "rec", "audio:main")],
         };
@@ -2473,6 +2547,7 @@ mod tests {
         let g = GraphSpec {
             sample_rate: None,
             buffer_frames: None,
+            control_revision: None,
             nodes: vec![mic("m"), bad],
             edges: vec![edge("e", "m", "audio:main", "net", "audio:ch1")],
         };
@@ -2494,6 +2569,7 @@ mod tests {
         let g = GraphSpec {
             sample_rate: None,
             buffer_frames: None,
+            control_revision: None,
             nodes: vec![mic("m"), good],
             edges: vec![edge("e", "m", "audio:main", "net", "audio:ch1")],
         };
@@ -2522,6 +2598,7 @@ mod tests {
         let g = GraphSpec {
             sample_rate: None,
             buffer_frames: None,
+            control_revision: None,
             nodes: vec![mic("m"), good],
             edges: vec![edge("e", "m", "audio:main", "net", "audio:ch1")],
         };
@@ -2541,6 +2618,7 @@ mod tests {
         let g = GraphSpec {
             sample_rate: None,
             buffer_frames: None,
+            control_revision: None,
             nodes: vec![bad_gain, speaker("s")],
             edges: vec![edge("e", "g", "audio:main", "s", "audio:main")],
         };
@@ -2563,6 +2641,7 @@ mod tests {
         let g = GraphSpec {
             sample_rate: None,
             buffer_frames: None,
+            control_revision: None,
             nodes: vec![plugin, speaker("s")],
             edges: vec![edge("e", "p", "audio:main", "s", "audio:main")],
         };

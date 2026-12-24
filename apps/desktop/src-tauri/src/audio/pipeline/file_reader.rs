@@ -93,9 +93,33 @@ pub(super) struct AudioFileReader {
     join: Option<JoinHandle<()>>,
     seek_to: Arc<AtomicI64>,
     loop_enabled: Arc<AtomicBool>,
+    heard: Arc<Heard>,
+}
+
+/// The frame last reported as playing and the file's rate.
+#[derive(Default)]
+struct Heard {
+    frame: AtomicU64,
+    rate: AtomicU64,
+}
+
+/// Reports progress to the UI and keeps it for the skip buttons.
+struct Reporter<E> {
+    app: E,
+    heard: Arc<Heard>,
 }
 
 impl AudioFileReader {
+    /// The frame `seconds` away from the one heard. Counts as heard at once,
+    /// so quick presses add up before the reader reports back.
+    pub(super) fn skip_target(&self, seconds: i64) -> i64 {
+        let rate = self.heard.rate.load(Ordering::Relaxed) as i64;
+        let at = self.heard.frame.load(Ordering::Relaxed) as i64;
+        let target = (at + seconds * rate).max(0);
+        self.heard.frame.store(target as u64, Ordering::Relaxed);
+        target
+    }
+
     pub(super) fn seek_to(&self) -> Arc<AtomicI64> {
         self.seek_to.clone()
     }
@@ -207,6 +231,11 @@ pub(super) fn start_audio_file_reader<E: ProgressEmitter>(
     let loop_enabled = Arc::new(AtomicBool::new(initial_loop));
     let loop_enabled_thread = loop_enabled.clone();
     let paused_thread = paused.clone();
+    let heard = Arc::new(Heard::default());
+    let app = Reporter {
+        app,
+        heard: heard.clone(),
+    };
 
     let join = thread::Builder::new()
         .name(format!("audio-file:{}", path.display()))
@@ -232,6 +261,7 @@ pub(super) fn start_audio_file_reader<E: ProgressEmitter>(
         join: Some(join),
         seek_to,
         loop_enabled,
+        heard,
     })
 }
 
@@ -507,7 +537,7 @@ fn run<E: ProgressEmitter>(
     loop_enabled: &AtomicBool,
     paused: &AtomicBool,
     flush: Option<&SeekFlush>,
-    app: &E,
+    app: &Reporter<E>,
 ) -> AppResult<()> {
     let mut od = open_decoder(path)?;
 
@@ -819,7 +849,7 @@ fn clamp_frame(frame: u64, total: u64) -> u64 {
 }
 
 fn emit_progress(
-    app: &impl ProgressEmitter,
+    reporter: &Reporter<impl ProgressEmitter>,
     node_id: &str,
     frames: u64,
     total_frames: u64,
@@ -828,7 +858,12 @@ fn emit_progress(
     stopped: bool,
     paused: bool,
 ) {
-    app.emit_progress(json!({
+    reporter.heard.frame.store(frames, Ordering::Relaxed);
+    reporter
+        .heard
+        .rate
+        .store(u64::from(sample_rate), Ordering::Relaxed);
+    reporter.app.emit_progress(json!({
         "nodeId": node_id,
         "frames": frames,
         "totalFrames": total_frames,
@@ -1361,7 +1396,10 @@ mod tests {
             &loop_enabled,
             &paused,
             None,
-            &emitter,
+            &Reporter {
+                app: emitter,
+                heard: Arc::default(),
+            },
         )
         .expect("reader reaches EOF");
         assert!(paused.load(Ordering::SeqCst), "reader pauses at EOF");

@@ -201,6 +201,7 @@ windows = { version = "0.61", features = [
     "Win32_Devices_Properties",
     "Win32_UI_Shell",
     "Win32_UI_Shell_PropertiesSystem",
+    "Win32_UI_Input_KeyboardAndMouse",
     "Win32_UI_WindowsAndMessaging",
     "Win32_Graphics_Gdi",
     # VST3 modules are plain DLLs loaded by hand.
@@ -223,6 +224,11 @@ objc2-core-foundation = { version = "0.3.2", features = [
     "CFData", "CFError", "CFPropertyList",
     # VST3 modules load as bundles: bundleEntry takes the CFBundleRef itself.
     "CFBundle", "CFURL", "CFString",
+    "CFMachPort", "CFRunLoop",
+] }
+# Watching the keyboard for Key Input shortcuts.
+objc2-core-graphics = { version = "0.3.2", features = [
+    "CGEvent", "CGEventSource", "CGEventTypes", "CGRemoteOperation",
 ] }
 objc2-foundation = { version = "0.3", features = [
     "NSArray", "NSString", "NSEnumerator", "NSError", "NSObject",

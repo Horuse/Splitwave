@@ -1,4 +1,5 @@
 import { methods } from './methods';
+import type { NodePatch } from '$lib/modules/control/patches';
 import type { NodeKind, Pipeline } from '@splitwave/nodes';
 
 export type ClipboardNode = {
@@ -27,6 +28,7 @@ export type ClipboardEntry = {
 export type EditorActions = {
 	addNode: (kind: NodeKind, position?: { x: number; y: number }) => void;
 	addNodeWithData: (kind: NodeKind, data: Record<string, unknown>, position?: { x: number; y: number }) => void;
+	patchNodes: (patches: NodePatch[]) => void;
 	getSnapshot: () => Pipeline | null;
 	revertToSnapshot: (p: Pipeline) => void;
 	undo: () => void;

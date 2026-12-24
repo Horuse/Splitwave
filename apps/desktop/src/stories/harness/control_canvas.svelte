@@ -7,10 +7,11 @@
 	import { defaultDataFor, nodeTypes } from '$lib/modules/flow/utils/nodes';
 	import EnvScope from './env_scope.svelte';
 	import { DEFAULT_ENV } from './backend';
-	import { setEnginePort } from '@splitwave/nodes/engine';
-	import { appEnginePort } from '$lib/modules/audio/engine_port.svelte';
+	import { createDemoPort, setEnginePort } from '@splitwave/nodes/engine';
+	import { DemoControl } from '@splitwave/nodes/ui';
 
-	setEnginePort(appEnginePort);
+	const port = createDemoPort();
+	setEnginePort(port);
 
 	interface Props {
 		/** Control source on the left, wired from `out` into `to`. */
@@ -48,7 +49,9 @@
 				{edgeTypes}
 				isValidConnection={(c) => canConnect(c.sourceHandle, c.targetHandle)}
 				fitView
-				fitViewOptions={{ maxZoom: 1.25, padding: 0.2 }} />
+				fitViewOptions={{ maxZoom: 1.25, padding: 0.2 }}>
+				<DemoControl {port} />
+			</SvelteFlow>
 		</div>
 	</SvelteFlowProvider>
 </EnvScope>

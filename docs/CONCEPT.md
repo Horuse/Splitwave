@@ -58,6 +58,17 @@ Without these, one chunk takes ~16 ms and the worker stalls.
 - Live updates: `update_effect(node_id, data)` Tauri command → `EffectControl::apply_update(&Value)`.
 - Only `LevelMeter` publishes telemetry back (peak/RMS atomics, tick thread).
 
+## Control layer
+
+Key Input, Toggle, Cycle, Timer, Logic, Level Trigger, the triggers of If / Switch / Select, a Mute's `open` and the Audio File buttons run in `audio/control/`, only while a pipeline runs. The editor may be closed.
+
+- `eval.rs` is the logic alone: events and a clock in, changed signals and actions out. `runtime.rs` is its thread, an ordinary one, never RT. It must not wait for the engine thread, which waits for it on every graph.
+- A signal is a level from 0 to 1, high from 0.5. Several cables into one input take the highest.
+- The engine owns `on`, `step`, `selected`, `muted` and `loopEnabled` while running. Each change it makes bumps a revision sent with `control://state`; a graph from the UI carries the last revision the UI had seen (`controlRevision`). Equal: the graph's values are the user's edits and apply. Older: the graph is late, the engine keeps its values and sends them again.
+- `modules/control/bridge.svelte.ts` writes those changes into the open editor, or into storage when the pipeline is not open.
+- `keys/` watches the keyboard without taking keys from other apps: an event tap on macOS (Input Monitoring), a low-level hook on Windows, evdev on Linux (`input` group). The "Take over shortcut keys" setting registers global shortcuts instead, which needs no permission but swallows the key.
+- Pages without an engine run `packages/nodes/src/engine/control_sim.ts`. It and `eval.rs` answer to `packages/nodes/fixtures/control.json`.
+
 ## Layout
 
     apps/desktop/src/lib/modules/

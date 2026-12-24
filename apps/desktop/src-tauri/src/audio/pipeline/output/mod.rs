@@ -808,6 +808,7 @@ mod tests {
         let g = GraphSpec {
             sample_rate: None,
             buffer_frames: None,
+            control_revision: None,
             nodes: vec![
                 NodeSpec {
                     id: "m".into(),
@@ -891,6 +892,7 @@ mod tests {
             let g = GraphSpec {
                 sample_rate: None,
                 buffer_frames: None,
+                control_revision: None,
                 nodes: vec![
                     NodeSpec {
                         id: "m".into(),

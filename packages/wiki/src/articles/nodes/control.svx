@@ -6,9 +6,11 @@ order: 6
 
 Control nodes carry **on/off signals** instead of audio. Their cables are dashed and their sockets are diamonds. A routing node such as **Mute**, **If**, **Switch** or **Select** takes those signals and decides where the audio goes.
 
+Control runs while the pipeline does. In a stopped pipeline the keys do nothing, and a click on a node only changes what it starts with.
+
 ## Sources of control
 
-- **Key Input**: a global keyboard shortcut or a MIDI note or control. It is high while the key is held, even when Splitwave is in the background.
+- **Key Input**: a global keyboard shortcut or a MIDI note or control. It is high while the key is held, even when Splitwave is in the background or its window is closed. Other apps still get the key.
 - **Level Trigger**: high while an audio input is louder than a threshold, held briefly after it drops so speech does not flicker it.
 - **Timer**: in **Delay** mode it turns on a set time after its start input goes high; in **Repeat** mode it pulses at that interval while start stays high.
 

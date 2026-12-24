@@ -6,6 +6,7 @@
 	import { listen, type UnlistenFn } from '@tauri-apps/api/event';
 	import { onDestroy, onMount, untrack } from 'svelte';
 	import type { NodeKind, Pipeline } from '@splitwave/nodes';
+	import { patchNodes } from '$lib/modules/control/patches';
 	import { pipelineStore } from '$lib/modules/pipeline/stores.svelte';
 	import { appSettings } from '$lib/modules/settings/stores.svelte';
 	import { methods as pipelineMethods } from '$lib/modules/pipeline/methods';
@@ -285,7 +286,11 @@
 				items.push({
 					label: data.loopEnabled ? 'Loop off' : 'Loop on',
 					icon: Loop,
-					action: () => patchNodeData(id, { loopEnabled: !data.loopEnabled })
+					action: () => {
+						const loopEnabled = !data.loopEnabled;
+						patchNodeData(id, { loopEnabled });
+						audioMethods.setAudioFileLoop(id, loopEnabled).catch(() => {});
+					}
 				});
 				break;
 			case 'microphone':
@@ -507,6 +512,7 @@
 	pipelineStore.editorActions = {
 		addNode,
 		addNodeWithData,
+		patchNodes: (patches) => (nodes = patchNodes(nodes, patches)),
 		getSnapshot,
 		revertToSnapshot,
 		undo,

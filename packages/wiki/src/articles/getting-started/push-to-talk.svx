@@ -10,6 +10,14 @@ order: 2
 
 These recipes work in any app, because Splitwave's **Key Input** listens to a global shortcut: it reacts even while another window is focused, such as a game or a call.
 
+The key still reaches the app in front, so a letter you bind can be typed as usual. To see the keyboard, Splitwave needs your permission:
+
+- **macOS**: allow it in System Settings > Privacy & Security > Input Monitoring, then reopen Splitwave.
+- **Linux**: add your user to the `input` group with `sudo usermod -aG input $USER` and sign in again. This works on both X11 and Wayland.
+- **Windows**: nothing to do.
+
+If you would rather not allow it, turn on **Take over shortcut keys** in Settings. No permission is needed then, but other apps no longer get the keys you bind.
+
 ## Push to talk
 
 <PipelineDiagram

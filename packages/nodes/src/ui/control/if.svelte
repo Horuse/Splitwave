@@ -44,12 +44,6 @@
 	let wired = $derived(inA?.current != null || (two && inB?.current != null));
 	let result = $derived(evaluate(op, a, b));
 
-	$effect(() => {
-		if (!wired) return;
-		const branch = result ? 1 : 2;
-		untrack(() => select(branch));
-	});
-
 	function setOp(next: LogicOp) {
 		// A one-input operator hides B, so a cable left there would dangle.
 		if (!usesB(next)) {

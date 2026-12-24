@@ -5,6 +5,7 @@ use serde_json::json;
 use tauri::{AppHandle, Emitter, Manager, State};
 use tracing::{error, info};
 
+use crate::audio::control::runtime::ControlSnapshot;
 use crate::audio::device::{self, DeviceInfo, DeviceKind, NativeDeviceInfo};
 use crate::audio::engine::Command;
 use crate::audio::graph::{GraphSpec, OpusApplication};
@@ -419,6 +420,16 @@ pub async fn update_effect(
         reply,
     })
     .await?
+}
+
+#[tauri::command]
+pub fn set_keys_taken_over(on: bool) {
+    crate::audio::control::runtime::set_keys_taken_over(on);
+}
+
+#[tauri::command]
+pub async fn control_snapshot() -> AppResult<ControlSnapshot> {
+    off_main(crate::audio::control::runtime::snapshot).await
 }
 
 #[tauri::command]

@@ -2,7 +2,9 @@
 	import { BaseEdge, type EdgeProps } from '@xyflow/svelte';
 	import { CONTROL_DASH, darken, handleColor, signalOf } from '$lib/modules/flow/utils';
 	import { edgePath, edgeSettings } from '../edge_settings.svelte';
-	import { controlSignals } from '../control.svelte';
+	import { getEnginePort } from '@splitwave/nodes/engine';
+
+	const engine = getEnginePort();
 
 	let { id, source, sourceX, sourceY, targetX, targetY, sourcePosition, targetPosition, sourceHandleId, selected, markerEnd }: EdgeProps = $props();
 
@@ -10,7 +12,7 @@
 	const PIN_H = 6;
 
 	let control = $derived(signalOf(sourceHandleId) === 'control');
-	let live = $derived(control && !!sourceHandleId && controlSignals.read(source, sourceHandleId));
+	let live = $derived(control && !!sourceHandleId && engine.control.isHigh(source, sourceHandleId));
 	let color = $derived(live ? 'var(--color-signal)' : handleColor(sourceHandleId));
 
 	let path = $derived(edgePath({ sourceX, sourceY, sourcePosition, targetX, targetY, targetPosition }));

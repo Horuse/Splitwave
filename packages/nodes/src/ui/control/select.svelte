@@ -18,7 +18,7 @@
 	const isPreview = getContext(PREVIEW_CTX) === true;
 	const nodeId = untrack(() => id);
 	const select = useSelectOutput(nodeId);
-	const triggers = useBranchTriggers(nodeId, !isPreview, () => data.inputs, select);
+	const triggers = useBranchTriggers(nodeId, !isPreview);
 
 	let inputs = $derived(Array.from({ length: data.inputs }, (_, i) => i + 1));
 

@@ -1,22 +1,26 @@
 //! MIDI input for the control layer. One thread watches the system's MIDI
 //! inputs, keeps a connection open to each, and forwards note and CC messages
-//! to the webview, where Key Input nodes match them. Audio never runs here.
+//! to the control layer, where Key Input nodes match them, and to the webview,
+//! which learns bindings from them. Audio never runs here.
 
 use std::collections::HashMap;
 use std::time::Duration;
 
 use midir::{Ignore, MidiInput, MidiInputConnection};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter};
 use tracing::{info, warn};
 use ts_rs::TS;
+
+use crate::audio::control::eval::Event;
+use crate::audio::control::runtime::post;
 
 const MIDI_EVENT: &str = "midi://message";
 const CLIENT_NAME: &str = "Splitwave";
 /// Devices plugged in later are picked up on the next scan.
 const SCAN_INTERVAL: Duration = Duration::from_secs(2);
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, TS)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(export)]
 pub enum MidiKind {
@@ -24,7 +28,7 @@ pub enum MidiKind {
     Cc,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(export)]
 pub struct MidiMessage {
@@ -77,7 +81,13 @@ fn watch(app: AppHandle) {
                     .into_iter()
                     .filter_map(|p| probe.port_name(&p).ok().map(|n| (n, p)))
                     .collect();
-                open.retain(|name, _| names.iter().any(|(n, _)| n == name));
+                open.retain(|name, _| {
+                    let present = names.iter().any(|(n, _)| n == name);
+                    if !present {
+                        post(Event::MidiLost(name.clone()));
+                    }
+                    present
+                });
                 for (name, port) in names {
                     if open.contains_key(&name) {
                         continue;
@@ -109,6 +119,7 @@ fn connect(
             name,
             move |_, bytes, _| {
                 if let Some(msg) = parse(&device, bytes) {
+                    post(Event::Midi(msg.clone()));
                     let _ = app.emit(MIDI_EVENT, msg);
                 }
             },

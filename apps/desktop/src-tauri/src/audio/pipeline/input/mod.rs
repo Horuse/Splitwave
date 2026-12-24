@@ -198,8 +198,8 @@ pub(super) fn start_audio_file(
     flush: Option<Arc<SeekFlush>>,
     host: &Host,
 ) -> AppResult<InputHandle> {
-    // Loop is a runtime atomic, not in InputSpec; frontend syncs it
-    // via `set_audio_file_loop` after pipeline start.
+    // Loop is a runtime atomic, not in InputSpec; the engine writes it over the
+    // new reader once the graph is built.
     let paused_arc = paused.unwrap_or_else(|| Arc::new(AtomicBool::new(false)));
     let reader = start_audio_file_reader(
         node_id.to_string(),

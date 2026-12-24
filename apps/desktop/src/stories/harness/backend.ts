@@ -197,6 +197,8 @@ export function installMockBackend(env: MockEnv): void {
 					return env.capturePermission === 'none' ? { kind: 'none', state: 'unknown' } : { kind: 'screenrecording', state: env.capturePermission };
 				case 'latency_report':
 					return mockLatencyReport(env);
+				case 'control_snapshot':
+					return { revision: 0, states: [], signals: [], hotkeyErrors: {} };
 				case 'is_pipeline_running':
 					return env.running;
 				case 'path_exists':

@@ -7,12 +7,14 @@
 	import Hourglass from '~icons/fluent/hourglass-16-filled';
 	import ControlPort from '../_control_port.svelte';
 	import { CONTROL_OUT, PREVIEW_CTX, START_HANDLE } from '../utils';
-	import { controlSignals, useControlInput } from '../state/control.svelte';
+	import { useControlInput } from '../state/control.svelte';
+	import { getEnginePort } from '../../engine';
 
 	type TimerNodeType = Node<TimerNodeData, 'timer'>;
 	let { id, data }: NodeProps<TimerNodeType> = $props();
 
 	const flow = useSvelteFlow();
+	const engine = getEnginePort();
 	const isPreview = getContext(PREVIEW_CTX) === true;
 	const nodeId = untrack(() => id);
 	const start = isPreview ? null : useControlInput(nodeId, START_HANDLE);
@@ -21,50 +23,31 @@
 		{ label: 'Delay', value: 'delay' },
 		{ label: 'Repeat', value: 'repeat' }
 	];
-	/** Long enough for any input downstream to see the rising edge. */
-	const PULSE_MS = 50;
-
-	let high = $state(false);
-	let progress = $state(0);
+	let high = $derived(engine.control.isHigh(nodeId, CONTROL_OUT));
 	let running = $derived(start?.current ?? false);
+	let progress = $state(0);
 
-	// Restarts from zero whenever start, the mode or the time changes.
+	// The engine keeps the time; the bar only animates between its signals. A
+	// repeat starts over on every pulse.
+	let pulses = $state(0);
+	$effect(() => {
+		if (high) untrack(() => pulses++);
+	});
 	$effect(() => {
 		const { mode, ms } = data;
-		if (!running) {
-			high = false;
-			progress = 0;
+		pulses;
+		progress = 0;
+		if (!running) return;
+		if (mode === 'delay' && untrack(() => high)) {
+			progress = 1;
 			return;
 		}
-		let since = performance.now();
-		let pulseOff: ReturnType<typeof setTimeout> | undefined;
-		let frame = 0;
-		const tick = (now: number) => {
-			const elapsed = now - since;
-			if (elapsed >= ms) {
-				if (mode === 'delay') {
-					high = true;
-					progress = 1;
-					return;
-				}
-				since = now;
-				high = true;
-				clearTimeout(pulseOff);
-				pulseOff = setTimeout(() => (high = false), Math.min(PULSE_MS, ms / 2));
-			}
-			progress = Math.min((now - since) / ms, 1);
-			frame = requestAnimationFrame(tick);
-		};
-		frame = requestAnimationFrame(tick);
-		return () => {
-			cancelAnimationFrame(frame);
-			clearTimeout(pulseOff);
-		};
-	});
-
-	$effect(() => {
-		controlSignals.emit(nodeId, CONTROL_OUT, high);
-		return () => controlSignals.clear(nodeId, CONTROL_OUT);
+		const since = performance.now();
+		let frame = requestAnimationFrame(function tick(now) {
+			progress = Math.min(Math.max(now - since, 0) / ms, 1);
+			if (progress < 1) frame = requestAnimationFrame(tick);
+		});
+		return () => cancelAnimationFrame(frame);
 	});
 
 	function set(patch: Partial<TimerNodeData>) {

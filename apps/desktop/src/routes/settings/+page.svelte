@@ -10,6 +10,7 @@
 	import IconReset from '~icons/fluent/arrow-reset-20-filled';
 	import { Button, NumberStepper, Toggle } from '@splitwave/ui';
 	import { enable as enableAutostart, disable as disableAutostart } from '@tauri-apps/plugin-autostart';
+	import { platform } from '@tauri-apps/plugin-os';
 	import { onMount } from 'svelte';
 	import Header from '$lib/components/layout/header.svelte';
 	import { edgeSettings, type EdgeShape } from '$lib/modules/flow/edge_settings.svelte';
@@ -88,6 +89,7 @@
 			| 'pipelineSampleRate'
 			| 'bufferFrames'
 			| 'closeToTray'
+			| 'takeOverKeys'
 	>(key: K, value: (typeof appSettings)[K]) {
 		appSettings[key] = value;
 		appSettings.persist();
@@ -107,6 +109,7 @@
 		}
 	}
 
+	const os = platform();
 	let trayAvailable = $state(true);
 
 	onMount(() => {
@@ -303,6 +306,16 @@
 					? 'Closing the window hides it and audio keeps playing. Quit from the tray panel. When off, closing the window quits Splitwave.'
 					: 'The tray icon is not available on this system, so closing the window quits Splitwave. See the logs for the reason.'}
 				onChange={() => setApp('closeToTray', !appSettings.closeToTray)} />
+
+			{#if os !== 'windows'}
+				<Toggle
+					checked={appSettings.takeOverKeys}
+					label="Take over shortcut keys"
+					hint={os === 'macos'
+						? 'Key Input shortcuts work without the Input Monitoring permission, but other apps no longer get those keys: a letter used as a shortcut cannot be typed.'
+						: 'Key Input shortcuts work without access to the input group, but other apps no longer get those keys: a letter used as a shortcut cannot be typed. X11 only.'}
+					onChange={() => setApp('takeOverKeys', !appSettings.takeOverKeys)} />
+			{/if}
 		</SectionCard>
 
 		<SectionCard

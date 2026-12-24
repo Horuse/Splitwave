@@ -24,7 +24,7 @@
 	import { nodeTypes } from '@splitwave/nodes/node-types';
 	import { defaultDataFor } from '@splitwave/nodes/catalog';
 	import { createDemoPort, DEFAULT_SIGNAL, setEnginePort, startSignal } from '@splitwave/nodes/engine';
-	import { channelHandle, SIDECHAIN_HANDLE } from '@splitwave/nodes/ui';
+	import { channelHandle, DemoControl, SIDECHAIN_HANDLE } from '@splitwave/nodes/ui';
 	import DiagramEdgeView from './diagram-edge.svelte';
 	import DiagramFit from './diagram-fit.svelte';
 
@@ -116,6 +116,7 @@
 					preventScrolling={false}
 					class="!bg-transparent">
 					<DiagramFit />
+					<DemoControl {port} />
 				</SvelteFlow>
 			</SvelteFlowProvider>
 		{/if}

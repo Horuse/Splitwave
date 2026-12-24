@@ -1,7 +1,8 @@
 <script lang="ts">
-	import { onDestroy, onMount } from 'svelte';
+	import { onDestroy, onMount, untrack } from 'svelte';
 	import { listen, type UnlistenFn } from '@tauri-apps/api/event';
 	import { Toaster } from 'svelte-french-toast';
+	import { methods as audioMethods } from '$lib/modules/audio/methods';
 	import { audioStore } from '$lib/modules/audio/stores.svelte';
 	import { pipelineStore } from '$lib/modules/pipeline/stores.svelte';
 	import { installErrorHandlers } from '$lib/modules/error';
@@ -15,6 +16,7 @@
 	import { page } from '$app/state';
 	import { fade } from 'svelte/transition';
 	import AppSidebar from '$lib/components/layout/app_sidebar.svelte';
+	import { controlBridge } from '$lib/modules/control/bridge.svelte';
 	import { trayBridge } from '$lib/modules/tray/bridge.svelte';
 	import { methods as trayMethods } from '$lib/modules/tray/methods';
 	import { ModalRender } from '$lib/modules/overlay/ui';
@@ -32,6 +34,7 @@
 
 	let unlistenMenu: UnlistenFn | undefined;
 	let unlistenTray: UnlistenFn | undefined;
+	let unlistenControl: UnlistenFn | undefined;
 
 	function focusedField(): HTMLInputElement | HTMLTextAreaElement | null {
 		const el = document.activeElement;
@@ -111,8 +114,23 @@
 	});
 
 	$effect(() => {
+		const id = pipelineStore.editorPipelineId;
+		untrack(() => controlBridge.editorChanged(id));
+	});
+
+	$effect(() => {
+		const live = audioStore.editorIsLive;
+		untrack(() => controlBridge.liveChanged(live).catch((e) => audioStore.reportError(e)));
+	});
+
+	$effect(() => {
 		const status = !audioStore.isRunning ? 'idle' : audioStore.waitingNodes.length ? 'warning' : 'running';
 		trayMethods.setStatus(status).catch(() => {});
+	});
+
+	$effect(() => {
+		const on = appSettings.takeOverKeys;
+		audioMethods.setKeysTakenOver(on).catch((e) => audioStore.reportError(e));
 	});
 
 	$effect(() => {
@@ -131,6 +149,12 @@
 				unlistenTray = fn;
 			})
 			.catch(() => {});
+		await controlBridge
+			.start()
+			.then((fn) => {
+				unlistenControl = fn;
+			})
+			.catch((e) => audioStore.reportError(e));
 		try {
 			await audioStore.init();
 			await audioStore.autoActivateOnLaunch();
@@ -156,6 +180,7 @@
 	onDestroy(() => {
 		unlistenMenu?.();
 		unlistenTray?.();
+		unlistenControl?.();
 		window.removeEventListener('keydown', onKeydown);
 		window.removeEventListener('keydown', onLogsHotkey);
 		audioStore.destroy();

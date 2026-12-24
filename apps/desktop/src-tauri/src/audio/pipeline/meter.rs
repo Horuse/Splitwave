@@ -6,6 +6,8 @@ use std::time::{Duration, Instant};
 use serde_json::json;
 use tracing::{info, warn};
 
+use crate::audio::control::eval::Event;
+use crate::audio::control::runtime::post;
 use crate::audio::effects::{GrHandle, LufsHandle, MeterHandle, WaveformHandle};
 use crate::audio::health;
 
@@ -374,6 +376,10 @@ pub(super) fn spawn_meter_thread(
                 thread::sleep(METER_TICK);
                 for m in &meters {
                     let snap = m.snapshot_and_decay();
+                    post(Event::Level {
+                        node: m.node_id.clone(),
+                        peak: snap.peaks.iter().copied().fold(0.0, f32::max),
+                    });
                     host.emit(
                         METER_EVENT,
                         json!({

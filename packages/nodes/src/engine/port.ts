@@ -3,6 +3,7 @@ import type { NodeTiming } from '../generated/NodeTiming';
 import type { Preset, PresetData, PresetKind } from '../presets';
 import type { PluginFormat } from '../generated/PluginFormat';
 import type { PortLayout } from '../generated/PortLayout';
+import type { ControlState } from './control_signals.svelte';
 import type { AudioApplication, AudioDevice, CapturePermission, DeviceKind, NativeDeviceInfo, PluginDescriptor, PluginParam, PluginStatus } from './types';
 
 /** Where user presets live; factory presets ship in the package. */
@@ -155,6 +156,7 @@ export interface EnginePort {
 	/** Subscribes to an engine event. Called during component init it also unsubscribes on destroy. */
 	listen<T>(event: string, handler: (payload: T) => void): () => void;
 	readonly audio: AudioCommands;
+	readonly control: ControlState;
 
 	readonly inputDevices: AudioDevice[];
 	readonly outputDevices: AudioDevice[];
@@ -190,8 +192,6 @@ export interface EnginePort {
 	openUrl(url: string): Promise<void>;
 	openVirtualDevices(): Promise<void>;
 	confirm(title: string, options: ConfirmOptions): Promise<ConfirmResult | undefined>;
-	registerHotkey(key: string, onEvent: (state: 'Pressed' | 'Released') => void): Promise<void>;
-	unregisterHotkey(key: string): Promise<void>;
 
 	readonly presets: PresetStore;
 }

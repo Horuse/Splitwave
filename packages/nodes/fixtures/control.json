@@ -1,0 +1,212 @@
+[
+	{
+		"name": "key into toggle flips on press only",
+		"nodes": [
+			{ "id": "k", "kind": "keyInput", "data": { "hotkey": "F1" } },
+			{ "id": "t", "kind": "toggle", "data": { "on": false } }
+		],
+		"cables": [["k", "out", "t", "in"]],
+		"steps": [
+			{ "at": 0, "key": ["F1", true], "signals": { "k.out": 1, "t.out": 1 }, "actions": [["t", { "on": true }]] },
+			{ "at": 5, "key": ["F1", true], "signals": { "t.out": 1 } },
+			{ "at": 10, "key": ["F1", false], "signals": { "k.out": 0, "t.out": 1 } },
+			{ "at": 20, "key": ["F1", true], "signals": { "t.out": 0 }, "actions": [["t", { "on": false }]] },
+			{ "at": 30, "key": ["F2", true], "signals": { "t.out": 0 } }
+		]
+	},
+	{
+		"name": "midi notes and pedals",
+		"nodes": [
+			{ "id": "n", "kind": "keyInput", "data": { "source": "midi", "midi": { "device": "d", "channel": 1, "kind": "note", "number": 60 } } },
+			{ "id": "c", "kind": "keyInput", "data": { "source": "midi", "midi": { "device": "d", "channel": 1, "kind": "cc", "number": 64 } } }
+		],
+		"cables": [],
+		"steps": [
+			{ "at": 0, "midi": { "device": "d", "channel": 1, "kind": "note", "number": 60, "value": 1 }, "signals": { "n.out": 1, "c.out": 0 } },
+			{ "at": 1, "midi": { "device": "d", "channel": 1, "kind": "note", "number": 60, "value": 0 }, "signals": { "n.out": 0 } },
+			{ "at": 2, "midi": { "device": "d", "channel": 1, "kind": "cc", "number": 64, "value": 63 }, "signals": { "c.out": 0 } },
+			{ "at": 3, "midi": { "device": "d", "channel": 1, "kind": "cc", "number": 64, "value": 64 }, "signals": { "c.out": 1 } },
+			{ "at": 4, "midi": { "device": "other", "channel": 1, "kind": "cc", "number": 64, "value": 0 }, "signals": { "c.out": 1 } }
+		]
+	},
+	{
+		"name": "cycle steps, wraps and resets",
+		"nodes": [
+			{ "id": "k", "kind": "keyInput", "data": { "hotkey": "F1" } },
+			{ "id": "r", "kind": "keyInput", "data": { "hotkey": "F2" } },
+			{ "id": "c", "kind": "cycle", "data": { "steps": 2, "step": 1 } }
+		],
+		"cables": [
+			["k", "out", "c", "next"],
+			["r", "out", "c", "reset"]
+		],
+		"steps": [
+			{ "at": 0, "key": ["F1", true], "signals": { "c.step1": 0, "c.step2": 1 }, "actions": [["c", { "step": 2 }]] },
+			{ "at": 1, "key": ["F1", false] },
+			{ "at": 2, "key": ["F1", true], "signals": { "c.step1": 1, "c.step2": 0 }, "actions": [["c", { "step": 1 }]] },
+			{ "at": 3, "key": ["F1", false] },
+			{ "at": 4, "key": ["F1", true], "actions": [["c", { "step": 2 }]] },
+			{ "at": 5, "key": ["F2", true], "signals": { "c.step1": 1 }, "actions": [["c", { "step": 1 }]] }
+		]
+	},
+	{
+		"name": "timer delay",
+		"nodes": [
+			{ "id": "k", "kind": "keyInput", "data": { "hotkey": "F1" } },
+			{ "id": "t", "kind": "timer", "data": { "mode": "delay", "ms": 100 } }
+		],
+		"cables": [["k", "out", "t", "start"]],
+		"steps": [
+			{ "at": 10, "key": ["F1", true], "signals": { "t.out": 0 } },
+			{ "at": 109, "signals": { "t.out": 0 } },
+			{ "at": 110, "signals": { "t.out": 1 } },
+			{ "at": 500, "signals": { "t.out": 1 } },
+			{ "at": 501, "key": ["F1", false], "signals": { "t.out": 0 } }
+		]
+	},
+	{
+		"name": "timer repeat pulses into a toggle",
+		"nodes": [
+			{ "id": "k", "kind": "keyInput", "data": { "hotkey": "F1" } },
+			{ "id": "t", "kind": "timer", "data": { "mode": "repeat", "ms": 200 } },
+			{ "id": "g", "kind": "toggle", "data": { "on": false } }
+		],
+		"cables": [
+			["k", "out", "t", "start"],
+			["t", "out", "g", "in"]
+		],
+		"steps": [
+			{ "at": 0, "key": ["F1", true], "signals": { "t.out": 0 } },
+			{ "at": 200, "signals": { "t.out": 1, "g.out": 1 }, "actions": [["g", { "on": true }]] },
+			{ "at": 249, "signals": { "t.out": 1 } },
+			{ "at": 250, "signals": { "t.out": 0, "g.out": 1 } },
+			{ "at": 400, "signals": { "t.out": 1, "g.out": 0 }, "actions": [["g", { "on": false }]] }
+		]
+	},
+	{
+		"name": "logic is settled before anything reads it",
+		"nodes": [
+			{ "id": "k", "kind": "keyInput", "data": { "hotkey": "F1" } },
+			{ "id": "a", "kind": "logic", "data": { "op": "not" } },
+			{ "id": "b", "kind": "logic", "data": { "op": "and" } },
+			{ "id": "t", "kind": "toggle", "data": { "on": false } }
+		],
+		"cables": [
+			["k", "out", "a", "a"],
+			["k", "out", "b", "a"],
+			["a", "out", "b", "b"],
+			["b", "out", "t", "in"]
+		],
+		"steps": [
+			{ "at": 0, "key": ["F1", true], "signals": { "a.out": 0, "b.out": 0, "t.out": 0 } },
+			{ "at": 1, "key": ["F1", false], "signals": { "a.out": 1, "b.out": 0, "t.out": 0 } }
+		]
+	},
+	{
+		"name": "if follows its condition once wired",
+		"nodes": [
+			{ "id": "k", "kind": "keyInput", "data": { "hotkey": "F1" } },
+			{ "id": "i", "kind": "if", "data": { "op": "not", "selected": 2 } },
+			{ "id": "u", "kind": "if", "data": { "op": "a", "selected": 1 } }
+		],
+		"cables": [["k", "out", "i", "a"]],
+		"steps": [
+			{ "at": 0, "actions": [["i", { "selected": 1 }]] },
+			{ "at": 1, "key": ["F1", true], "actions": [["i", { "selected": 2 }]] }
+		]
+	},
+	{
+		"name": "switch keeps the last trigger pressed",
+		"nodes": [
+			{ "id": "x", "kind": "keyInput", "data": { "hotkey": "F1" } },
+			{ "id": "y", "kind": "keyInput", "data": { "hotkey": "F2" } },
+			{ "id": "s", "kind": "switch", "data": { "outputs": 2, "selected": 1 } }
+		],
+		"cables": [
+			["x", "out", "s", "select1"],
+			["y", "out", "s", "select2"]
+		],
+		"steps": [
+			{ "at": 0, "key": ["F1", true] },
+			{ "at": 1, "key": ["F2", true], "actions": [["s", { "selected": 2 }]] },
+			{ "at": 2, "key": ["F2", false] },
+			{ "at": 3, "key": ["F1", false] },
+			{ "at": 4, "key": ["F1", true], "actions": [["s", { "selected": 1 }]] }
+		]
+	},
+	{
+		"name": "push to talk with a cue, two keys on one input",
+		"nodes": [
+			{ "id": "x", "kind": "keyInput", "data": { "hotkey": "F1" } },
+			{ "id": "y", "kind": "keyInput", "data": { "hotkey": "F2" } },
+			{ "id": "m", "kind": "mute", "data": { "muted": false, "cueEnabled": true, "cueDeviceId": "d" } }
+		],
+		"cables": [
+			["x", "out", "m", "open"],
+			["y", "out", "m", "open"]
+		],
+		"steps": [
+			{
+				"at": 0,
+				"actions": [
+					["m", { "muted": true }],
+					["cue", true]
+				]
+			},
+			{
+				"at": 1,
+				"key": ["F1", true],
+				"actions": [
+					["m", { "muted": false }],
+					["cue", false]
+				]
+			},
+			{ "at": 2, "key": ["F2", true] },
+			{ "at": 3, "key": ["F1", false] },
+			{
+				"at": 4,
+				"key": ["F2", false],
+				"actions": [
+					["m", { "muted": true }],
+					["cue", true]
+				]
+			}
+		]
+	},
+	{
+		"name": "level trigger holds through short gaps",
+		"nodes": [{ "id": "l", "kind": "levelTrigger", "data": { "thresholdDb": -40, "holdMs": 300 } }],
+		"cables": [],
+		"steps": [
+			{ "at": 0, "level": ["l", 0.001], "signals": { "l.out": 0 } },
+			{ "at": 100, "level": ["l", 0.5], "signals": { "l.out": 1 } },
+			{ "at": 400, "level": ["l", 0], "signals": { "l.out": 1 } },
+			{ "at": 401, "level": ["l", 0], "signals": { "l.out": 0 } },
+			{ "at": 1000, "level": ["l", 0.5], "signals": { "l.out": 1 } },
+			{ "at": 1499, "signals": { "l.out": 1 } },
+			{ "at": 1500, "signals": { "l.out": 0 } }
+		]
+	},
+	{
+		"name": "file player buttons",
+		"nodes": [
+			{ "id": "k", "kind": "keyInput", "data": { "hotkey": "F1" } },
+			{ "id": "f", "kind": "audioFile", "data": { "filePath": null, "loopEnabled": false } }
+		],
+		"cables": [
+			["k", "out", "f", "play"],
+			["k", "out", "f", "loop"]
+		],
+		"steps": [
+			{
+				"at": 0,
+				"key": ["F1", true],
+				"actions": [
+					["f", "play"],
+					["f", { "loopEnabled": true }]
+				]
+			},
+			{ "at": 1, "key": ["F1", false] }
+		]
+	}
+]

@@ -7,13 +7,15 @@
 	import ArrowRedo from '~icons/fluent/arrow-redo-16-filled';
 	import ControlPort from '../_control_port.svelte';
 	import { NEXT_HANDLE, PREVIEW_CTX, RESET_HANDLE, parsePort, stepHandle } from '../utils';
-	import { controlSignals, useControlInput } from '../state/control.svelte';
+	import { useControlInput } from '../state/control.svelte';
+	import { getEnginePort } from '../../engine';
 	import { MAX_BRANCHES, MIN_BRANCHES } from './_branches.svelte';
 
 	type CycleNodeType = Node<CycleNodeData, 'cycle'>;
 	let { id, data }: NodeProps<CycleNodeType> = $props();
 
 	const flow = useSvelteFlow();
+	const engine = getEnginePort();
 	const isPreview = getContext(PREVIEW_CTX) === true;
 	const nodeId = untrack(() => id);
 	const next = isPreview ? null : useControlInput(nodeId, NEXT_HANDLE);
@@ -27,39 +29,8 @@
 
 	function goTo(step: number) {
 		flow.updateNodeData(nodeId, { step });
+		engine.updateEffect(nodeId, { step }).catch(() => {});
 	}
-
-	function advance() {
-		const d = current();
-		if (d) goTo((d.step % d.steps) + 1);
-	}
-
-	// Only a rising edge moves: a held key must not run through every step.
-	let nextWasHigh = false;
-	$effect(() => {
-		const high = next?.current ?? false;
-		if (high && !nextWasHigh) untrack(advance);
-		nextWasHigh = high;
-	});
-
-	let resetWasHigh = false;
-	$effect(() => {
-		const high = reset?.current ?? false;
-		if (high && !resetWasHigh) untrack(() => goTo(1));
-		resetWasHigh = high;
-	});
-
-	$effect(() => {
-		const n = data.steps;
-		const on = data.step;
-		for (let k = 1; k <= MAX_BRANCHES; k++) {
-			if (k <= n) controlSignals.emit(nodeId, stepHandle(k), k === on);
-			else controlSignals.clear(nodeId, stepHandle(k));
-		}
-	});
-	$effect(() => () => {
-		for (let k = 1; k <= MAX_BRANCHES; k++) controlSignals.clear(nodeId, stepHandle(k));
-	});
 
 	function setSteps(n: number) {
 		const count = Math.min(Math.max(Math.round(n), MIN_BRANCHES), MAX_BRANCHES);

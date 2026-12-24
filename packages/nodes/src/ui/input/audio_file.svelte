@@ -57,28 +57,12 @@
 		channels = p.channels;
 		paused = p.paused;
 		playing = !p.stopped && !p.paused;
-		// Re-assert the loop flag on every tick: the reader starts with loop
-		// disabled and only a fresh reader reports frames 0, which can arrive
-		// before `isRunning` flips. Keeping it in sync here guarantees the
-		// reader sees the intended value well before EOF. Idempotent store.
-		if (engine.isRunning && data.filePath) {
-			engine.audio.setAudioFileLoop(id, data.loopEnabled).catch(() => {});
-		}
 	});
 
 	$effect(() => {
 		if (!engine.isRunning) {
 			playing = false;
 			paused = false;
-		}
-	});
-
-	// Toggle is a runtime atomic, not part of InputSpec -- syncing here
-	// keeps the reader's loop flag in lockstep with `data.loopEnabled`
-	// without a reconcile.
-	$effect(() => {
-		if (engine.isRunning && data.filePath) {
-			engine.audio.setAudioFileLoop(id, data.loopEnabled).catch(() => {});
 		}
 	});
 
@@ -133,7 +117,9 @@
 	}
 
 	function toggleLoop() {
-		flow.updateNodeData(id, { loopEnabled: !data.loopEnabled });
+		const loopEnabled = !data.loopEnabled;
+		flow.updateNodeData(id, { loopEnabled });
+		engine.audio.setAudioFileLoop(id, loopEnabled).catch(() => {});
 	}
 
 	function toggleAutoStart() {
@@ -283,7 +269,7 @@
 							<Stop class="size-3" />
 						</Button>
 					</Tooltip>
-					<ActionSocket nodeId={id} action="stop" onTrigger={stop} />
+					<ActionSocket nodeId={id} action="stop" />
 				</span>
 				<span class="relative flex">
 					<Tooltip text="Skip back 5 seconds">
@@ -291,7 +277,7 @@
 							<SkipBack5 class="size-3" />
 						</Button>
 					</Tooltip>
-					<ActionSocket nodeId={id} action="back" onTrigger={skipBack} />
+					<ActionSocket nodeId={id} action="back" />
 				</span>
 				<span class="relative flex">
 					<Tooltip text={playing ? 'Pause playback' : 'Play'}>
@@ -303,7 +289,7 @@
 							{/if}
 						</Button>
 					</Tooltip>
-					<ActionSocket nodeId={id} action="play" onTrigger={togglePlayPause} />
+					<ActionSocket nodeId={id} action="play" />
 				</span>
 				<span class="relative flex">
 					<Tooltip text="Skip forward 5 seconds">
@@ -311,7 +297,7 @@
 							<SkipForward5 class="size-3" />
 						</Button>
 					</Tooltip>
-					<ActionSocket nodeId={id} action="forward" onTrigger={skipForward} />
+					<ActionSocket nodeId={id} action="forward" />
 				</span>
 				<span class="relative flex">
 					<Tooltip text={data.loopEnabled ? 'Looping on: restart at end' : 'Loop off: stop at end'}>
@@ -319,7 +305,7 @@
 							<Loop class="size-3" />
 						</Button>
 					</Tooltip>
-					<ActionSocket nodeId={id} action="loop" onTrigger={toggleLoop} />
+					<ActionSocket nodeId={id} action="loop" />
 				</span>
 			</div>
 			<span class="text-neutral-900 tabular-nums">{formatDuration(totalSec, 1)}</span>

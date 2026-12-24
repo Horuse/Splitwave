@@ -8,9 +8,11 @@
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::ffi::c_void;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
 use tauri::Emitter;
+use vst3::Steinberg::Vst::RestartFlags_::kMidiCCAssignmentChanged;
 
 use super::host_api::{
     alive_flag, tag_state, untag_state, ActivateRequest, AliveFlag, EditorSize, Graveyard,
@@ -29,6 +31,8 @@ struct Slot {
     path: String,
     plugin_id: String,
     editor: Option<EditorView>,
+    /// The plugin gave its MIDI controllers other parameters.
+    remapped: Arc<AtomicBool>,
 }
 
 thread_local! {
@@ -40,14 +44,25 @@ thread_local! {
 
 /// Carries edits made inside the plugin's own window to the audio thread. The
 /// ring is the only path from the editor to the processor.
-struct ToRing(Arc<ParamRing>);
+struct ToRing {
+    params: Arc<ParamRing>,
+    remapped: Arc<AtomicBool>,
+}
 
 impl EditListener for ToRing {
     fn param_edited(&self, id: u32, value: f64) {
-        self.0.push(id, value);
+        self.params.push(id, value);
     }
 
     fn restart(&self, flags: i32) {
+        // Only noted here: the plugin may be calling from inside one of our own
+        // calls into it, and is asked for the new assignment on the next tick.
+        if flags & kMidiCCAssignmentChanged != 0 {
+            self.remapped.store(true, Ordering::Release);
+        }
+        if flags & !kMidiCCAssignmentChanged == 0 {
+            return;
+        }
         // Latency and bus changes would need the graph rebuilt around the
         // plugin, which we do not do yet; saying so beats a silent wrong mix.
         tracing::warn!(flags, "vst3: plugin asked for a restart, ignored");
@@ -102,7 +117,11 @@ fn activate_on_main(
         }
     }
 
-    instance.listen(Box::new(ToRing(params.clone())));
+    let remapped = Arc::new(AtomicBool::new(false));
+    instance.listen(Box::new(ToRing {
+        params: params.clone(),
+        remapped: remapped.clone(),
+    }));
 
     let alive = alive_flag();
     let node = instance
@@ -132,6 +151,7 @@ fn activate_on_main(
                     path: path.clone(),
                     plugin_id: plugin_id.clone(),
                     editor: None,
+                    remapped,
                 },
             )
         });
@@ -446,6 +466,14 @@ impl PluginHost for Vst3Host {
         // the descriptors and timers they registered with us.
         #[cfg(target_os = "linux")]
         super::vst3_runloop::tick();
+
+        SLOTS.with(|s| {
+            for slot in s.borrow().values() {
+                if slot.remapped.swap(false, Ordering::AcqRel) {
+                    slot.instance.refresh_midi_map();
+                }
+            }
+        });
 
         let mut freed = GRAVEYARD.with(|g| g.borrow_mut().reclaim());
 

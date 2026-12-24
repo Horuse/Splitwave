@@ -3,6 +3,7 @@
 //! leads to, and the plugin's RT node reads its queue once per block. Neither
 //! the webview nor the control layer is on this path.
 
+pub mod expression;
 pub mod notes;
 pub mod queue;
 pub mod router;
@@ -21,6 +22,22 @@ pub const CHANNEL_PRESSURE: u8 = 0xD0;
 pub const PITCH_BEND: u8 = 0xE0;
 
 pub const SUSTAIN_PEDAL: u8 = 64;
+/// Where an MPE keyboard sends the finger's position along the key.
+pub const TIMBRE: u8 = 74;
+
+/// The registered parameter that sets up an MPE zone.
+const MPE_CONFIGURATION: [u8; 2] = [0, 6];
+
+/// Tells a receiver that every note comes on a channel of its own, or that this
+/// is over.
+pub fn mpe_configuration(on: bool) -> [MidiBytes; 3] {
+    let [msb, lsb] = MPE_CONFIGURATION;
+    [
+        [CONTROL_CHANGE, 101, msb],
+        [CONTROL_CHANGE, 100, lsb],
+        [CONTROL_CHANGE, 6, if on { 15 } else { 0 }],
+    ]
+}
 
 /// `None` for anything that is not a complete channel message: clock, SysEx
 /// and the like mean nothing to a hosted plugin here.

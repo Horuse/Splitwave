@@ -265,7 +265,7 @@ impl ClapInstance {
     }
 
     /// How the plugin's first note port takes notes. Raw MIDI is preferred: it
-    /// also carries pedals, wheels and pressure.
+    /// also carries pedals and every other controller.
     fn note_input(&mut self) -> Option<NoteInput> {
         let ports = self
             .instance
@@ -274,7 +274,7 @@ impl ClapInstance {
         let mut buf = NotePortInfoBuffer::default();
         let port = ports.get(&mut self.instance.plugin_handle(), 0, true, &mut buf)?;
         let takes = |d| port.supported_dialects.supports(d);
-        if takes(NoteDialect::Midi) {
+        if takes(NoteDialect::Midi) || takes(NoteDialect::MidiMpe) {
             Some(NoteInput::Midi)
         } else if takes(NoteDialect::Clap) {
             Some(NoteInput::Clap)

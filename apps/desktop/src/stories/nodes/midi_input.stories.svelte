@@ -7,9 +7,10 @@
 		dataArgs(
 			{
 				device: { control: 'select', options: [null, 'Keystation 49', 'Launchpad Mini'] },
-				channel: { control: { type: 'number', min: 1, max: 16 } }
+				channel: { control: { type: 'number', min: 1, max: 16 } },
+				mpe: { control: 'boolean' }
 			},
-			{ device: null, channel: null }
+			{ device: null, channel: null, mpe: false }
 		),
 		envArgs(['midiDevices'])
 	);
@@ -23,5 +24,6 @@
 
 <Story name="All devices" {template} />
 <Story name="One device and channel" args={{ device: 'Keystation 49', channel: 10 }} {template} />
+<Story name="MPE keyboard" args={{ mpe: true }} {template} />
 <Story name="Device not connected" args={{ device: 'Old Keyboard' }} {template} />
 <Story name="No devices" args={{ midiDevices: 0 }} {template} />

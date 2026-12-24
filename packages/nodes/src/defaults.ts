@@ -82,7 +82,7 @@ export const DEFAULT_NODE_DATA: { [K in NodeKind]: NodeDataMap[K] } = {
 	switch: { outputs: 2, selected: 1 },
 	select: { inputs: 2, selected: 1 },
 	levelTrigger: { thresholdDb: -40, holdMs: 300 },
-	midiInput: { device: null, channel: null }
+	midiInput: { device: null, channel: null, mpe: false }
 };
 
 function recordingFormatWithDefaults(stored: unknown): NodeDataMap['fileRecording']['format'] {

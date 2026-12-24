@@ -4,14 +4,21 @@
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
-use clack_host::events::event_types::{MidiEvent, NoteOffEvent, NoteOnEvent, ParamValueEvent};
+use clack_host::events::event_types::{
+    MidiEvent, NoteExpressionEvent, NoteExpressionType, NoteOffEvent, NoteOnEvent, ParamValueEvent,
+};
 use clack_host::events::io::EventBuffer;
 use clack_host::events::{Match, Pckn};
 use clack_host::prelude::*;
 use clack_host::utils::Cookie;
 
 use crate::audio::effects::Effect;
-use crate::audio::midi::{BlockEvent, MidiReader, MAX_MIDI_PER_BLOCK, NOTE_OFF, NOTE_ON};
+use crate::audio::midi::expression::{
+    starts_note, Expression, ExpressionTracker, MAX_EXPRESSIONS_PER_BLOCK,
+};
+use crate::audio::midi::{
+    BlockEvent, MidiReader, MAX_MIDI_PER_BLOCK, NOTE_OFF, NOTE_ON, POLY_PRESSURE,
+};
 use crate::audio::plugins::clap_host::SplitwaveHost;
 use crate::audio::plugins::host_api::PortBus;
 use crate::audio::plugins::param_ring::MAX_PARAM_CHANGES_PER_BLOCK;
@@ -21,24 +28,55 @@ use crate::audio::plugins::ParamRing;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum NoteInput {
     Midi,
-    /// CLAP's own note events only; there is no CC or pitch bend among them.
+    /// CLAP's own note events only. Bend, pressure and slide become note
+    /// expressions; pedals and other controllers have no counterpart.
     Clap,
 }
 
-impl NoteInput {
-    fn push(self, events: &mut EventBuffer, event: &BlockEvent) {
-        let BlockEvent { offset, bytes } = *event;
-        if self == NoteInput::Midi {
-            events.push(&MidiEvent::new(offset, 0, bytes));
-            return;
-        }
-        let [status, key, velocity] = bytes;
-        let note = Pckn::new(0u16, status & 0x0F, key, Match::All);
-        let level = velocity as f64 / 127.0;
-        match status & 0xF0 {
-            NOTE_ON if velocity > 0 => events.push(&NoteOnEvent::new(offset, note, level)),
-            NOTE_ON | NOTE_OFF => events.push(&NoteOffEvent::new(offset, note, level)),
-            _ => {}
+/// Writes a block's MIDI into the plugin's event list, in the dialect it takes.
+struct NoteWriter {
+    input: NoteInput,
+    expression: ExpressionTracker,
+}
+
+impl NoteWriter {
+    fn write(&mut self, events: &mut EventBuffer, block: &[BlockEvent]) {
+        let mut room = MAX_EXPRESSIONS_PER_BLOCK;
+        for &BlockEvent { offset, bytes } in block {
+            if self.input == NoteInput::Midi {
+                events.push(&MidiEvent::new(offset, 0, bytes));
+                continue;
+            }
+            let [status, key, velocity] = bytes;
+            let channel = status & 0x0F;
+            let note = Pckn::new(0u16, channel, key, Match::All);
+            let level = velocity as f64 / 127.0;
+            match status & 0xF0 {
+                NOTE_ON if velocity > 0 => events.push(&NoteOnEvent::new(offset, note, level)),
+                NOTE_ON | NOTE_OFF => events.push(&NoteOffEvent::new(offset, note, level)),
+                _ => {}
+            }
+            let mut express = |to: Pckn, expression: Expression| {
+                if room == 0 {
+                    return;
+                }
+                room -= 1;
+                let (kind, value) = match expression {
+                    Expression::Tuning(v) => (NoteExpressionType::Tuning, v),
+                    Expression::Pressure(v) => (NoteExpressionType::Pressure, v),
+                    Expression::Brightness(v) => (NoteExpressionType::Brightness, v),
+                };
+                events.push(&NoteExpressionEvent::new(offset, to, kind, value));
+            };
+            if status & 0xF0 == POLY_PRESSURE {
+                express(note, Expression::Pressure(level));
+            }
+            self.expression.read(bytes, |c, e| {
+                express(Pckn::new(0u16, c, Match::All, Match::All), e)
+            });
+            if starts_note(bytes) {
+                self.expression.at_note_on(channel, |e| express(note, e));
+            }
         }
     }
 }
@@ -70,7 +108,7 @@ pub struct PluginNode {
     param_cursor: usize,
     events: EventBuffer,
     /// `None` for a plugin without a note input.
-    notes: Option<NoteInput>,
+    notes: Option<NoteWriter>,
     midi: Option<MidiReader>,
     // Cleared on drop so the host's main thread can reclaim the matching
     // main-thread instance once its processor is gone from the DAG.
@@ -153,8 +191,13 @@ impl PluginNode {
             max_frames,
             params,
             param_cursor,
-            events: EventBuffer::with_capacity(MAX_PARAM_CHANGES_PER_BLOCK + MAX_MIDI_PER_BLOCK),
-            notes,
+            events: EventBuffer::with_capacity(
+                MAX_PARAM_CHANGES_PER_BLOCK + MAX_MIDI_PER_BLOCK + MAX_EXPRESSIONS_PER_BLOCK,
+            ),
+            notes: notes.map(|input| NoteWriter {
+                input,
+                expression: ExpressionTracker::default(),
+            }),
             midi: None,
             alive,
             in_ch,
@@ -210,10 +253,8 @@ impl Effect for PluginNode {
             drained += 1;
         }
         // After the parameters: those fall on frame 0, and events must be in order.
-        if let (Some(notes), Some(midi)) = (*notes, midi) {
-            for event in midi.block(frames) {
-                notes.push(events, event);
-            }
+        if let (Some(notes), Some(midi)) = (notes, midi) {
+            notes.write(events, midi.block(frames));
         }
 
         // Main input port; silence stays in every other port, and in any channel
@@ -293,10 +334,82 @@ impl PluginNode {
     }
 
     pub fn listen_midi(&mut self, reader: MidiReader) {
-        self.midi = self.notes.map(|_| reader);
+        self.midi = self.notes.is_some().then_some(reader);
     }
 
     pub fn aux_buses(&self) -> &[usize] {
         &self.aux
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use clack_host::events::spaces::CoreEventSpace;
+
+    fn write(input: NoteInput, block: &[MidiEventBytes]) -> Vec<String> {
+        let mut events = EventBuffer::with_capacity(1024);
+        let mut writer = NoteWriter {
+            input,
+            expression: ExpressionTracker::default(),
+        };
+        let block: Vec<BlockEvent> = block
+            .iter()
+            .map(|&bytes| BlockEvent { offset: 3, bytes })
+            .collect();
+        crate::audio::rt_guard::assert_no_alloc("clap notes", || {
+            writer.write(&mut events, &block);
+        });
+        events
+            .iter()
+            .map(|e| match e.as_core_event() {
+                Some(CoreEventSpace::NoteOn(_)) => "on".to_string(),
+                Some(CoreEventSpace::NoteOff(_)) => "off".to_string(),
+                Some(CoreEventSpace::Midi(_)) => "midi".to_string(),
+                Some(CoreEventSpace::NoteExpression(x)) => format!(
+                    "{:?} {:.1} key {}",
+                    x.expression_type().unwrap(),
+                    x.value(),
+                    x.pckn().raw_key()
+                ),
+                other => format!("{other:?}"),
+            })
+            .collect()
+    }
+
+    type MidiEventBytes = crate::audio::midi::MidiBytes;
+
+    #[test]
+    fn a_plugin_without_raw_midi_gets_bend_and_pressure_as_expressions() {
+        let played = [
+            [0xE0, 0, 0],
+            [0x90, 60, 100],
+            [0xD0, 127, 0],
+            [0xA0, 60, 0],
+            [0xB0, 64, 127],
+            [0x80, 60, 0],
+        ];
+        assert_eq!(
+            write(NoteInput::Clap, &played),
+            [
+                "Tuning -2.0 key -1",
+                "on",
+                "Tuning -2.0 key 60",
+                "Pressure 1.0 key -1",
+                "Pressure 0.0 key 60",
+                "off"
+            ]
+        );
+        assert_eq!(write(NoteInput::Midi, &played), ["midi"; 6]);
+    }
+
+    #[test]
+    fn a_flood_of_bends_leaves_room_for_the_notes() {
+        let mut block = crate::audio::midi::mpe_configuration(true).to_vec();
+        block.extend([[0xE0, 0, 0]; 200]);
+        block.push([0x91, 60, 100]);
+        let out = write(NoteInput::Clap, &block);
+        assert_eq!(out.len(), MAX_EXPRESSIONS_PER_BLOCK + 1);
+        assert_eq!(out.last().unwrap(), "on");
     }
 }

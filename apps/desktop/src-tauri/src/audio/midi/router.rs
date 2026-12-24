@@ -16,12 +16,14 @@ pub struct MidiRoute {
     pub device: Option<String>,
     /// 1..=16; `None` listens to every channel.
     pub channel: Option<u8>,
+    /// The device is an MPE keyboard, which needs every channel.
+    pub mpe: bool,
 }
 
 impl MidiRoute {
     fn takes(&self, device: &str, bytes: MidiBytes) -> bool {
         self.device.as_deref().is_none_or(|d| d == device)
-            && self.channel.is_none_or(|c| c == (bytes[0] & 0x0F) + 1)
+            && (self.mpe || self.channel.is_none_or(|c| c == (bytes[0] & 0x0F) + 1))
     }
 }
 
@@ -45,9 +47,16 @@ impl Router {
             return queue;
         }
         let queue = Arc::new(MidiQueue::new());
+        queue.set_mpe(self.mpe(node_id));
         self.queues
             .insert(node_id.to_string(), Arc::downgrade(&queue));
         queue
+    }
+
+    fn mpe(&self, target: &str) -> bool {
+        self.routes
+            .iter()
+            .any(|l| l.route.mpe && l.route.target == target)
     }
 
     fn set_routes(&mut self, routes: Vec<MidiRoute>) {
@@ -66,6 +75,11 @@ impl Router {
         for live in gone {
             for held in live.held.into_values() {
                 self.release(&live.route.target, held);
+            }
+        }
+        for (target, queue) in &self.queues {
+            if let Some(queue) = queue.upgrade() {
+                queue.set_mpe(self.mpe(target));
             }
         }
     }
@@ -167,6 +181,7 @@ mod tests {
             target: "synth".into(),
             device: device.map(str::to_string),
             channel,
+            mpe: false,
         }
     }
 
@@ -189,6 +204,19 @@ mod tests {
         assert!(got(&mut reader).is_empty());
         router.send("Keys", [0x91, 60, 100]);
         assert_eq!(got(&mut reader), vec![[0x91, 60, 100]]);
+    }
+
+    #[test]
+    fn an_mpe_cable_takes_every_channel_and_says_so() {
+        let mpe = MidiRoute {
+            mpe: true,
+            ..route("in", None, Some(2))
+        };
+        let (mut router, mut reader) = setup(vec![mpe]);
+        router.send("Seaboard", [0x95, 60, 100]);
+        let bytes = got(&mut reader);
+        assert_eq!(bytes[..3], crate::audio::midi::mpe_configuration(true));
+        assert_eq!(bytes[3..], [[0x95, 60, 100]]);
     }
 
     #[test]

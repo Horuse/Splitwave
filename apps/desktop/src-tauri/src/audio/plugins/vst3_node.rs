@@ -10,19 +10,25 @@ use std::cell::UnsafeCell;
 use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU32, AtomicU64, AtomicUsize, Ordering};
 use std::sync::Arc;
 
+use vst3::Steinberg::Vst::kNoParamId;
 use vst3::Steinberg::Vst::{
     AudioBusBuffers, AudioBusBuffers__type0, ControllerNumbers_, Event, Event_, Event__type0,
     IAudioProcessor, IAudioProcessorTrait, IEventList, IEventListTrait, IParamValueQueue,
-    IParamValueQueueTrait, IParameterChanges, IParameterChangesTrait, NoteOffEvent, NoteOnEvent,
-    ParamID, ParamValue, PolyPressureEvent, ProcessData, ProcessModes_, SymbolicSampleSizes_,
+    IParamValueQueueTrait, IParameterChanges, IParameterChangesTrait, NoteExpressionTypeIDs_,
+    NoteExpressionValueEvent, NoteOffEvent, NoteOnEvent, ParamID, ParamValue, PolyPressureEvent,
+    ProcessData, ProcessModes_, SymbolicSampleSizes_,
 };
 use vst3::Steinberg::{int32, kResultOk, kResultTrue, tresult};
 use vst3::{Class, ComPtr, ComWrapper};
 
 use crate::audio::effects::Effect;
+use crate::audio::midi::expression::{
+    starts_note, Expression, ExpressionTracker, MAX_EXPRESSIONS_PER_BLOCK,
+};
+use crate::audio::midi::notes::HeldNotes;
 use crate::audio::midi::{
     BlockEvent, MidiBytes, MidiReader, CHANNEL_PRESSURE, CONTROL_CHANGE, MAX_MIDI_PER_BLOCK,
-    NOTE_OFF, NOTE_ON, PITCH_BEND, POLY_PRESSURE,
+    NOTE_OFF, NOTE_ON, PITCH_BEND, POLY_PRESSURE, PROGRAM_CHANGE, TIMBRE,
 };
 use crate::audio::plugins::param_ring::MAX_PARAM_CHANGES_PER_BLOCK;
 use crate::audio::plugins::ParamRing;
@@ -177,7 +183,9 @@ unsafe impl Sync for NoteList {}
 impl NoteList {
     fn new() -> Self {
         Self {
-            events: UnsafeCell::new(Vec::with_capacity(MAX_MIDI_PER_BLOCK)),
+            events: UnsafeCell::new(Vec::with_capacity(
+                MAX_MIDI_PER_BLOCK + MAX_EXPRESSIONS_PER_BLOCK,
+            )),
         }
     }
 
@@ -216,37 +224,191 @@ impl IEventListTrait for NoteList {
 /// CCs 0..=127, then channel pressure and pitch bend, as VST3 numbers them.
 const CONTROLLERS: usize = ControllerNumbers_::kCountCtrlNumber as usize;
 
-/// The parameter behind each MIDI controller of each channel, read once: the
-/// plugin may only be asked on the main thread.
-pub struct ControllerMap(Box<[Option<ParamID>]>);
+/// How MIDI reaches a plugin that has no events for most of it. Written on the
+/// main thread, the only one that may ask the plugin, and read on the audio
+/// thread: the plugin may reassign its controllers while it plays.
+pub struct MidiMap {
+    /// The parameter behind each controller of each channel; `kNoParamId` for
+    /// none.
+    controllers: Box<[AtomicU32]>,
+    /// The parameter that picks a program, and its highest step.
+    program: AtomicU32,
+    program_steps: AtomicU32,
+    /// Which note expressions the plugin plays.
+    tuning: AtomicBool,
+    brightness: AtomicBool,
+}
 
-impl ControllerMap {
-    pub fn new(assigned: impl Fn(usize, usize) -> Option<ParamID>) -> Self {
-        Self(
-            (0..16 * CONTROLLERS)
-                .map(|i| assigned(i / CONTROLLERS, i % CONTROLLERS))
+impl MidiMap {
+    pub fn new() -> Self {
+        Self {
+            controllers: (0..16 * CONTROLLERS)
+                .map(|_| AtomicU32::new(kNoParamId))
                 .collect(),
-        )
+            program: AtomicU32::new(kNoParamId),
+            program_steps: AtomicU32::new(0),
+            tuning: AtomicBool::new(false),
+            brightness: AtomicBool::new(false),
+        }
+    }
+
+    pub fn assign(&self, assigned: impl Fn(usize, usize) -> Option<ParamID>) {
+        for (i, slot) in self.controllers.iter().enumerate() {
+            let id = assigned(i / CONTROLLERS, i % CONTROLLERS).unwrap_or(kNoParamId);
+            slot.store(id, Ordering::Relaxed);
+        }
+    }
+
+    pub fn set_program(&self, id: ParamID, steps: u32) {
+        self.program_steps.store(steps, Ordering::Relaxed);
+        self.program.store(id, Ordering::Relaxed);
+    }
+
+    /// Takes the `NoteExpressionTypeIDs` the plugin declares.
+    pub fn set_expressions(&self, plays: impl Fn(u32) -> bool) {
+        let tuning = plays(NoteExpressionTypeIDs_::kTuningTypeID as u32);
+        let brightness = plays(NoteExpressionTypeIDs_::kBrightnessTypeID as u32);
+        self.tuning.store(tuning, Ordering::Relaxed);
+        self.brightness.store(brightness, Ordering::Relaxed);
+    }
+
+    fn assigned(&self, channel: u8, controller: usize) -> Option<ParamID> {
+        let id = &self.controllers[channel as usize * CONTROLLERS + controller];
+        Some(id.load(Ordering::Relaxed)).filter(|id| *id != kNoParamId)
     }
 
     /// The parameter a message moves and where to, if it moves one.
     fn change(&self, [status, a, b]: MidiBytes) -> Option<(ParamID, ParamValue)> {
         let (controller, value) = match status & 0xF0 {
             CONTROL_CHANGE => ((a & 0x7F) as usize, b as f64 / 127.0),
-            CHANNEL_PRESSURE => (ControllerNumbers_::kAfterTouch as usize, a as f64 / 127.0),
-            PITCH_BEND => (
-                ControllerNumbers_::kPitchBend as usize,
-                (((b as u16) << 7) | a as u16) as f64 / 16383.0,
-            ),
+            CHANNEL_PRESSURE => (AFTERTOUCH, a as f64 / 127.0),
+            PITCH_BEND => (BEND, (((b as u16) << 7) | a as u16) as f64 / 16383.0),
+            PROGRAM_CHANGE => {
+                let id = self.program.load(Ordering::Relaxed);
+                let steps = self.program_steps.load(Ordering::Relaxed);
+                let picked = (a as u32).min(steps) as f64 / steps.max(1) as f64;
+                return (id != kNoParamId).then_some((id, picked));
+            }
             _ => return None,
         };
-        let id = self.0[(status & 0x0F) as usize * CONTROLLERS + controller]?;
-        Some((id, value))
+        Some((self.assigned(status & 0x0F, controller)?, value))
+    }
+
+    /// The event that tells one note what a finger does to it; `None` when the
+    /// plugin has a parameter for it on that channel or cannot play it.
+    fn express(&self, offset: u32, channel: u8, key: u8, e: Expression) -> Option<Event> {
+        let (controller, plays) = match e {
+            Expression::Tuning(_) => (BEND, self.tuning.load(Ordering::Relaxed)),
+            Expression::Pressure(_) => (AFTERTOUCH, true),
+            Expression::Brightness(_) => (TIMBRE as usize, self.brightness.load(Ordering::Relaxed)),
+        };
+        if !plays || self.assigned(channel, controller).is_some() {
+            return None;
+        }
+        let expression = |type_id, value: f64| {
+            (
+                Event_::EventTypes_::kNoteExpressionValueEvent,
+                Event__type0 {
+                    noteExpressionValue: NoteExpressionValueEvent {
+                        typeId: type_id as u32,
+                        noteId: note_id(channel, key),
+                        value: value.clamp(0.0, 1.0),
+                    },
+                },
+            )
+        };
+        let (kind, data) = match e {
+            // The full range is ten octaves either way.
+            Expression::Tuning(semitones) => expression(
+                NoteExpressionTypeIDs_::kTuningTypeID,
+                0.5 + semitones / 240.0,
+            ),
+            Expression::Brightness(v) => expression(NoteExpressionTypeIDs_::kBrightnessTypeID, v),
+            Expression::Pressure(v) => pressure(channel, key, v as f32),
+        };
+        Some(live_event(offset, kind, data))
+    }
+}
+
+const AFTERTOUCH: usize = ControllerNumbers_::kAfterTouch as usize;
+const BEND: usize = ControllerNumbers_::kPitchBend as usize;
+
+/// Names a sounding note to the plugin. A key cannot sound twice on a channel,
+/// so the two make an id.
+fn note_id(channel: u8, key: u8) -> i32 {
+    channel as i32 * 128 + key as i32
+}
+
+fn pressure(channel: u8, key: u8, pressure: f32) -> (Event_::EventTypes, Event__type0) {
+    (
+        Event_::EventTypes_::kPolyPressureEvent,
+        Event__type0 {
+            polyPressure: PolyPressureEvent {
+                channel: channel as i16,
+                pitch: key as i16,
+                pressure,
+                noteId: note_id(channel, key),
+            },
+        },
+    )
+}
+
+fn live_event(offset: u32, kind: Event_::EventTypes, data: Event__type0) -> Event {
+    Event {
+        busIndex: 0,
+        sampleOffset: offset as int32,
+        ppqPosition: 0.0,
+        flags: Event_::EventFlags_::kIsLive as u16,
+        r#type: kind as u16,
+        __field0: data,
+    }
+}
+
+/// A block's MIDI on its way into the plugin's events and parameter changes.
+struct NoteWriter {
+    map: Arc<MidiMap>,
+    expression: ExpressionTracker,
+    held: HeldNotes,
+}
+
+impl NoteWriter {
+    fn write(&mut self, block: &[BlockEvent], notes: &mut Vec<Event>, changes: &ParamChanges) {
+        let mut room = MAX_EXPRESSIONS_PER_BLOCK;
+        for event in block {
+            let bytes = event.bytes;
+            self.held.track(bytes);
+            if let Some(note) = note_event(event) {
+                notes.push(note);
+            } else if let Some((id, value)) = self.map.change(bytes) {
+                changes.push(id, event.offset as int32, value);
+            }
+            let Self {
+                map,
+                expression,
+                held,
+            } = self;
+            let mut express = |channel, key, e| {
+                if room > 0 {
+                    if let Some(event) = map.express(event.offset, channel, key, e) {
+                        notes.push(event);
+                        room -= 1;
+                    }
+                }
+            };
+            expression.read(bytes, |channel, e| {
+                held.keys(channel).for_each(|key| express(channel, key, e));
+            });
+            if starts_note(bytes) {
+                let channel = bytes[0] & 0x0F;
+                expression.at_note_on(channel, |e| express(channel, bytes[1], e));
+            }
+        }
     }
 }
 
 fn note_event(event: &BlockEvent) -> Option<Event> {
     let [status, key, value] = event.bytes;
+    let id = note_id(status & 0x0F, key);
     let (channel, pitch) = ((status & 0x0F) as i16, key as i16);
     let level = value as f32 / 127.0;
     let (kind, data) = match status & 0xF0 {
@@ -259,7 +421,7 @@ fn note_event(event: &BlockEvent) -> Option<Event> {
                     tuning: 0.0,
                     velocity: level,
                     length: 0,
-                    noteId: -1,
+                    noteId: id,
                 },
             },
         ),
@@ -270,32 +432,15 @@ fn note_event(event: &BlockEvent) -> Option<Event> {
                     channel,
                     pitch,
                     velocity: level,
-                    noteId: -1,
+                    noteId: id,
                     tuning: 0.0,
                 },
             },
         ),
-        POLY_PRESSURE => (
-            Event_::EventTypes_::kPolyPressureEvent,
-            Event__type0 {
-                polyPressure: PolyPressureEvent {
-                    channel,
-                    pitch,
-                    pressure: level,
-                    noteId: -1,
-                },
-            },
-        ),
+        POLY_PRESSURE => pressure(status & 0x0F, key, level),
         _ => return None,
     };
-    Some(Event {
-        busIndex: 0,
-        sampleOffset: event.offset as int32,
-        ppqPosition: 0.0,
-        flags: Event_::EventFlags_::kIsLive as u16,
-        r#type: kind as u16,
-        __field0: data,
-    })
+    Some(live_event(event.offset, kind, data))
 }
 
 /// Channel buffers for one bus, plus the pointer array the plugin is handed.
@@ -343,7 +488,7 @@ pub struct Vst3Node {
     alive: Arc<AtomicBool>,
     notes: ComWrapper<NoteList>,
     /// `None` for a plugin without a note input.
-    controllers: Option<ControllerMap>,
+    writer: Option<NoteWriter>,
     midi: Option<MidiReader>,
 }
 
@@ -369,7 +514,7 @@ impl Vst3Node {
         max_frames: usize,
         params: Arc<ParamRing>,
         alive: Arc<AtomicBool>,
-        controllers: Option<ControllerMap>,
+        midi_map: Option<Arc<MidiMap>>,
     ) -> Self {
         let mut inputs: Vec<Bus> = input_channels
             .iter()
@@ -420,7 +565,11 @@ impl Vst3Node {
             latency,
             alive,
             notes: ComWrapper::new(NoteList::new()),
-            controllers,
+            writer: midi_map.map(|map| NoteWriter {
+                map,
+                expression: ExpressionTracker::default(),
+                held: HeldNotes::default(),
+            }),
             midi: None,
         }
     }
@@ -458,14 +607,8 @@ impl Effect for Vst3Node {
         // SAFETY: this is the thread that runs `process`, and it is not in it.
         let notes = unsafe { self.notes.events() };
         notes.clear();
-        if let (Some(controllers), Some(midi)) = (&self.controllers, &mut self.midi) {
-            for event in midi.block(frames) {
-                if let Some(note) = note_event(event) {
-                    notes.push(note);
-                } else if let Some((id, value)) = controllers.change(event.bytes) {
-                    self.changes.push(id, event.offset as int32, value);
-                }
-            }
+        if let (Some(writer), Some(midi)) = (&mut self.writer, &mut self.midi) {
+            writer.write(midi.block(frames), notes, &self.changes);
         }
 
         // Main input bus; silence stays in any channel the plugin declares
@@ -535,12 +678,12 @@ impl Vst3Node {
     }
 
     pub fn listen_midi(&mut self, reader: MidiReader) {
-        self.midi = self.controllers.is_some().then_some(reader);
+        self.midi = self.writer.is_some().then_some(reader);
     }
 
     /// Null for a plugin without a note input, as it always was.
     fn notes_ptr(&self) -> *mut IEventList {
-        self.controllers
+        self.writer
             .as_ref()
             .and_then(|_| self.notes.as_com_ref::<IEventList>())
             .map_or(std::ptr::null_mut(), |r| r.as_ptr())
@@ -606,14 +749,72 @@ mod tests {
 
     #[test]
     fn midi_controllers_move_the_parameters_assigned_to_them() {
-        let map = ControllerMap::new(|channel, controller| {
-            (channel == 1).then_some(1000 + controller as ParamID)
-        });
+        let map = MidiMap::new();
+        map.assign(|channel, controller| (channel == 1).then_some(1000 + controller as ParamID));
         assert_eq!(map.change([0xB1, 74, 127]), Some((1074, 1.0)));
         assert_eq!(map.change([0xE1, 0x7F, 0x7F]), Some((1129, 1.0)));
         assert_eq!(map.change([0xD1, 0, 0]), Some((1128, 0.0)));
         assert_eq!(map.change([0xB0, 74, 127]), None, "unassigned channel");
-        assert_eq!(map.change([0xC1, 5, 0]), None, "program change");
+        assert_eq!(map.change([0xC1, 5, 0]), None, "no programs");
+        map.set_program(7, 10);
+        assert_eq!(map.change([0xC1, 5, 0]), Some((7, 0.5)));
+        assert_eq!(map.change([0xC1, 99, 0]), Some((7, 1.0)), "past the last");
+        map.assign(|_, _| None);
+        assert_eq!(map.change([0xB1, 74, 127]), None, "reassigned");
+    }
+
+    fn write(map: MidiMap, block: &[MidiBytes]) -> (Vec<Event>, usize) {
+        let mut writer = NoteWriter {
+            map: Arc::new(map),
+            expression: ExpressionTracker::default(),
+            held: HeldNotes::default(),
+        };
+        let block: Vec<BlockEvent> = block
+            .iter()
+            .map(|&bytes| BlockEvent { offset: 0, bytes })
+            .collect();
+        let (list, changes) = (NoteList::new(), ParamChanges::new());
+        // SAFETY: nothing else reads the list.
+        let notes = unsafe { list.events() };
+        crate::audio::rt_guard::assert_no_alloc("vst3 notes", || {
+            writer.write(&block, notes, &changes);
+        });
+        (notes.clone(), changes.used.load(Ordering::Relaxed))
+    }
+
+    #[test]
+    fn an_mpe_finger_moves_only_its_own_note() {
+        let map = MidiMap::new();
+        map.set_expressions(|_| true);
+        let mut block = crate::audio::midi::mpe_configuration(true).to_vec();
+        block.extend([
+            [0x91, 60, 100],
+            [0x92, 64, 100],
+            [0xE2, 0, 0],
+            [0xD1, 127, 0],
+        ]);
+        let (notes, moved) = write(map, &block);
+        assert_eq!(moved, 0);
+        assert_eq!(notes.len(), 4);
+        // SAFETY: the types asserted first say which member is set.
+        unsafe {
+            assert_eq!(notes[2].r#type, 4);
+            let bend = notes[2].__field0.noteExpressionValue;
+            assert_eq!((bend.typeId, bend.noteId), (2, note_id(2, 64)));
+            assert!((bend.value - (0.5 - 48.0 / 240.0)).abs() < 1e-9);
+            assert_eq!(notes[3].r#type, 3);
+            let press = notes[3].__field0.polyPressure;
+            assert_eq!((press.noteId, press.pressure), (note_id(1, 60), 1.0));
+        }
+    }
+
+    #[test]
+    fn a_bend_with_a_parameter_is_not_sent_twice() {
+        let map = MidiMap::new();
+        map.set_expressions(|_| true);
+        map.assign(|_, controller| (controller == BEND).then_some(5));
+        let (notes, moved) = write(map, &[[0x90, 60, 100], [0xE0, 0, 0]]);
+        assert_eq!((notes.len(), moved), (1, 1));
     }
 
     #[test]

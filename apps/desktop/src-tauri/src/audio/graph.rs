@@ -631,6 +631,10 @@ pub struct MidiInputData {
     /// 1 to 16; none listens to every channel.
     #[serde(default)]
     pub channel: Option<u8>,
+    /// The keyboard sends every note on a channel of its own, so `channel` does
+    /// not apply.
+    #[serde(default)]
+    pub mpe: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Deserialize, TS)]
@@ -1127,6 +1131,7 @@ impl GraphSpec {
                     target: plugin.id.clone(),
                     device: data.device,
                     channel: data.channel,
+                    mpe: data.mpe,
                 })
             })
             .collect()
@@ -1902,6 +1907,7 @@ mod tests {
                 target: "p".into(),
                 device: Some("Keys".into()),
                 channel: Some(3),
+                mpe: false,
             }]
         );
         // Sound reaches the speaker, so one without a device is an error to

@@ -44,6 +44,18 @@ impl HeldNotes {
         Some([NOTE_OFF | ch as u8, number, 0])
     }
 
+    /// The keys held on `channel`.
+    pub fn keys(&self, channel: u8) -> impl Iterator<Item = u8> {
+        let mut left = self.notes[(channel & 0x0F) as usize];
+        std::iter::from_fn(move || {
+            (left != 0).then(|| {
+                let key = left.trailing_zeros() as u8;
+                left &= left - 1;
+                key
+            })
+        })
+    }
+
     /// Whether what `release` ends is held here too.
     pub fn holds(&self, [status, number, _]: MidiBytes) -> bool {
         let ch = (status & 0x0F) as usize;

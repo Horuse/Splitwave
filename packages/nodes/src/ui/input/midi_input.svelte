@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { Combobox } from '@splitwave/ui';
+	import { Combobox, Toggle, Tooltip } from '@splitwave/ui';
 	import { useSvelteFlow, type Node, type NodeProps } from '@xyflow/svelte';
 	import { onMount } from 'svelte';
 	import type { MidiInputNodeData } from '@splitwave/nodes';
@@ -44,12 +44,18 @@
 		{#if missing}
 			<p class="text-xs text-amber-600">Not connected</p>
 		{/if}
-		<Combobox
-			class="nodrag nopan w-full"
-			options={CHANNELS}
-			value={data.channel ? String(data.channel) : null}
-			placeholder="All channels"
-			onChange={(channel) => set({ channel: channel === null ? null : Number(channel) })} />
+		{#if !data.mpe}
+			<Combobox
+				class="nodrag nopan w-full"
+				options={CHANNELS}
+				value={data.channel ? String(data.channel) : null}
+				placeholder="All channels"
+				onChange={(channel) => set({ channel: channel === null ? null : Number(channel) })} />
+		{/if}
+		<Tooltip
+			text="For a keyboard that bends, presses and slides each key on its own. Switch MPE on in the keyboard too. It uses every channel, so there is none to pick.">
+			<Toggle class="nodrag nopan" size="sm" label="MPE keyboard" checked={data.mpe ?? false} onChange={(mpe) => set({ mpe })} />
+		</Tooltip>
 		<MidiPort id={MIDI_OUT} side="source" />
 	</div>
 </Wrapper>

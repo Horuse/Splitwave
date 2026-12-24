@@ -66,6 +66,9 @@ Notes never pass through the UI or the control layer. `midi.rs` hands raw messag
 - The router tracks held notes per cable and device. A removed cable or a lost device ends them, unless another cable still holds the same note.
 - A plugin with no main input but a main output is an instrument and counts as a source in `GraphSpec::validate`.
 - CLAP gets raw MIDI where its note port takes it, else CLAP notes. VST3 gets note events, and controllers as the parameters its `IMidiMapping` names. AU gets `MusicDeviceMIDIEvent`.
+- `midi/expression.rs` turns bend, pressure and slide into per-note values for a plugin that takes no raw MIDI: CLAP note expressions, and VST3 note expressions where `IMidiMapping` names no parameter.
+- MPE is a switch on MIDI Input. The reader sends each plugin instance the MPE Configuration Message before its first event, because the keyboard sent its own long before the plugin loaded.
+- A VST3 plugin may reassign its controllers while it runs (`kMidiCCAssignmentChanged`): the main thread rewrites the shared `MidiMap`, the RT node reads it.
 
 ## Control layer
 

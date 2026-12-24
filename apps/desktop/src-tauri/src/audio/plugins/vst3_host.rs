@@ -15,7 +15,7 @@ use std::sync::Arc;
 use super::host_api::{PluginParamInfo, PortBus, PortLayout};
 use super::vst3_backend::{parse_cid, Vst3Module};
 use super::vst3_com::{host_context, ComponentHandler, EditListener, MemoryStream};
-use super::vst3_node::{supports_f32, ControllerMap, Vst3Node};
+use super::vst3_node::{supports_f32, MidiMap, Vst3Node};
 use super::ParamRing;
 
 /// A plugin's two halves. VST3 splits processing from parameter handling so a
@@ -33,6 +33,8 @@ pub struct Vst3Instance {
     /// which would corrupt internal static state in plugins (such as JUCE LookAndFeel).
     cached_view: Option<ComPtr<vst3::Steinberg::IPlugView>>,
     has_editor_cache: Option<bool>,
+    /// Shared with the RT node; `None` until a plugin that takes notes runs.
+    midi_map: Option<Arc<MidiMap>>,
     /// The factory that made these lives in the module, so it outlives them.
     _module: Vst3Module,
 }
@@ -124,6 +126,7 @@ impl Vst3Instance {
                 handler: None,
                 cached_view: None,
                 has_editor_cache: None,
+                midi_map: None,
                 _module: module,
             })
         }
@@ -346,7 +349,7 @@ impl Vst3Instance {
     /// Configures the plugin for the pipeline's format and starts it. The
     /// returned node is the only half that touches the audio thread.
     pub fn activate(
-        &self,
+        &mut self,
         sample_rate: u32,
         max_frames: usize,
         // Run the main buses at this width if the plugin takes it.
@@ -458,6 +461,8 @@ impl Vst3Instance {
             let all_outputs: Vec<i32> = (0..outs).collect();
             let output_channels = self.channel_counts(kOutput as i32, &all_outputs);
 
+            self.midi_map = takes_notes.then(|| Arc::new(MidiMap::new()));
+            self.refresh_midi_map();
             Ok(Vst3Node::new(
                 processor,
                 &input_channels,
@@ -467,7 +472,7 @@ impl Vst3Instance {
                 max_frames,
                 params,
                 alive,
-                takes_notes.then(|| self.controller_map()),
+                self.midi_map.clone(),
             ))
         }
     }
@@ -548,13 +553,20 @@ impl Vst3Instance {
         unsafe { self.component.getBusCount(kEvent as i32, kInput as i32) > 0 }
     }
 
-    /// Which parameter each MIDI controller moves. VST3 has no CC, pitch bend or
-    /// pressure events: the plugin names a parameter for each instead.
-    fn controller_map(&self) -> ControllerMap {
-        use vst3::Steinberg::Vst::{IMidiMapping, IMidiMappingTrait};
+    /// Asks the plugin again how MIDI reaches it. VST3 has no CC, pitch bend or
+    /// program events: the plugin names a parameter for each instead.
+    pub fn refresh_midi_map(&self) {
+        use vst3::Steinberg::Vst::ParameterInfo_::ParameterFlags_::kIsProgramChange;
+        use vst3::Steinberg::Vst::{
+            IMidiMapping, IMidiMappingTrait, INoteExpressionController,
+            INoteExpressionControllerTrait, NoteExpressionTypeInfo, ParameterInfo,
+        };
 
+        let Some(map) = &self.midi_map else {
+            return;
+        };
         let mapping = self.controller.cast::<IMidiMapping>();
-        ControllerMap::new(|channel, controller| {
+        map.assign(|channel, controller| {
             let mut id = 0;
             // SAFETY: `id` outlives the call, which only writes it.
             let mapped = ok(unsafe {
@@ -566,7 +578,32 @@ impl Vst3Instance {
                 )
             });
             mapped.then_some(id)
-        })
+        });
+
+        // SAFETY: indices below the count the controller reports, and each call
+        // only fills the struct it is handed.
+        unsafe {
+            let program = (0..self.controller.getParameterCount()).find_map(|index| {
+                let mut info: ParameterInfo = std::mem::zeroed();
+                (ok(self.controller.getParameterInfo(index, &mut info))
+                    && info.flags & kIsProgramChange != 0
+                    && info.stepCount > 0)
+                    .then_some((info.id, info.stepCount as u32))
+            });
+            if let Some((id, steps)) = program {
+                map.set_program(id, steps);
+            }
+
+            let expressions = self.controller.cast::<INoteExpressionController>();
+            map.set_expressions(|wanted| {
+                expressions.as_ref().is_some_and(|e| {
+                    (0..e.getNoteExpressionCount(0, 0)).any(|index| {
+                        let mut info: NoteExpressionTypeInfo = std::mem::zeroed();
+                        ok(e.getNoteExpressionInfo(0, 0, index, &mut info)) && info.typeId == wanted
+                    })
+                })
+            });
+        }
     }
 
     /// Channels per bus, read back after the arrangement is set.
@@ -791,7 +828,7 @@ mod tests {
             return skipped("sidechain input");
         };
         let module = Vst3Module::open(std::path::Path::new(&plugin.path)).unwrap();
-        let instance = Vst3Instance::new(module, &plugin.plugin_id).unwrap();
+        let mut instance = Vst3Instance::new(module, &plugin.plugin_id).unwrap();
         let layout = instance.port_layout();
         let sidechains = layout.inputs.iter().filter(|b| !b.main).count();
         assert!(
@@ -852,7 +889,7 @@ mod tests {
                     continue;
                 }
             };
-            let instance = match Vst3Instance::new(module, &plugin.plugin_id) {
+            let mut instance = match Vst3Instance::new(module, &plugin.plugin_id) {
                 Ok(i) => i,
                 Err(e) => {
                     println!("SKIPPED: {} failed to instantiate: {e}", plugin.name);
@@ -931,7 +968,7 @@ mod tests {
         const RATE: u32 = 48_000;
         for plugin in &found {
             let module = Vst3Module::open(std::path::Path::new(&plugin.path)).unwrap();
-            let Ok(instance) = Vst3Instance::new(module, &plugin.plugin_id) else {
+            let Ok(mut instance) = Vst3Instance::new(module, &plugin.plugin_id) else {
                 continue;
             };
             let layout = instance.port_layout();
@@ -961,7 +998,7 @@ mod tests {
         let _plugin_serial = crate::audio::plugins::test_util::plugin_test_lock();
         for plugin in Vst3Backend.scan().iter().filter(|p| p.instrument) {
             let module = Vst3Module::open(std::path::Path::new(&plugin.path)).unwrap();
-            let Ok(instance) = Vst3Instance::new(module, &plugin.plugin_id) else {
+            let Ok(mut instance) = Vst3Instance::new(module, &plugin.plugin_id) else {
                 continue;
             };
             let layout = instance.port_layout();

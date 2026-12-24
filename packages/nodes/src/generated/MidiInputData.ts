@@ -8,4 +8,9 @@ device: string | null,
 /**
  * 1 to 16; none listens to every channel.
  */
-channel: number | null, };
+channel: number | null, 
+/**
+ * The keyboard sends every note on a channel of its own, so `channel` does
+ * not apply.
+ */
+mpe: boolean, };

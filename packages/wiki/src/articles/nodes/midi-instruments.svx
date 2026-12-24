@@ -23,6 +23,16 @@ A MIDI cable connects only to another **midi** socket. It carries notes, pitch b
 - Set a **channel** on the MIDI Input to split one keyboard or pad controller between plugins.
 - Unplugging the device or removing the cable ends the notes that were held.
 
+## MPE keyboards
+
+Some keyboards, such as the ROLI Seaboard or the LinnStrument, let you bend, press and slide each key separately. They use MPE: every note is sent on a MIDI channel of its own.
+
+1. Switch MPE on in the keyboard.
+2. Turn on **MPE keyboard** on the MIDI Input node. The channel list goes away, because MPE uses all of them.
+3. If the synth has an MPE switch of its own, turn it on too.
+
+The synth decides what the bend, the pressure and the slide change in the sound. A synth without MPE support plays the notes, but may bend all of them together.
+
 ## If you hear nothing
 
 - The pipeline has to be running: plugins load only then.

@@ -214,7 +214,8 @@ fn starting_a_recording_is_not_heard() {
         .node(
             "r",
             "fileRecording",
-            json!({ "filePath": path.to_string_lossy(), "format": wav(), "sampleRate": RATE }),
+            // A run taken again finds the last one's file.
+            json!({ "filePath": path.to_string_lossy(), "format": wav(), "sampleRate": RATE, "mode": "overwrite" }),
         )
         .edge("m", "r");
     edit(mic_speaker(), to, SETTLED).assert_unheard("add recording");

@@ -182,6 +182,8 @@ fn describe(comp: AudioComponent) -> Option<PluginDescriptor> {
         vendor,
         version,
         instrument: desc.componentType == INSTRUMENT,
+        tags: Vec::new(),
+        description: String::new(),
     })
 }
 

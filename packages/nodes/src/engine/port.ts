@@ -49,6 +49,8 @@ export interface PluginCatalog {
 	refresh(): Promise<void>;
 	ensure(): Promise<void>;
 	rescan(): Promise<void>;
+	/** Asks the user for a plugin; undefined when they dismiss it. */
+	pick(current: string | null): Promise<string | undefined>;
 }
 
 export interface NetReceiverStats {

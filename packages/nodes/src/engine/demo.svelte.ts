@@ -126,7 +126,7 @@ export function createDemoPort(options: { running?: boolean; os?: string } = {})
 		deviceInfo: staticDeviceInfo,
 		deviceVolume: localVolume,
 		playCue: done,
-		plugins: { plugins: [], scanning: false, scanned: true, error: null, refresh: done, ensure: done, rescan: done },
+		plugins: { plugins: [], scanning: false, scanned: true, error: null, refresh: done, ensure: done, rescan: done, pick: async () => undefined },
 		readFilePeaks: async () => ({ sampleRate: SAMPLE_RATE, channels: 2, totalFrames: 0, startFrame: 0, mins: [[], []], maxs: [[], []] }),
 		missingFilePaths: new Set(),
 		chooseFileRequest: null,

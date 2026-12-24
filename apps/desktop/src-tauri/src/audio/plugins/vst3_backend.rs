@@ -506,6 +506,12 @@ impl Module {
                     },
                     version: c_str(&info2.version),
                     instrument,
+                    tags: categories
+                        .split('|')
+                        .filter(|c| !c.is_empty() && *c != "Fx" && *c != "Instrument")
+                        .map(str::to_string)
+                        .collect(),
+                    description: String::new(),
                 });
             }
         }

@@ -72,12 +72,18 @@ const OUTPUT_NAMES = ['MacBook Pro Speakers', 'Scarlett 2i2 USB', 'Splitwave', '
 const APP_NAMES = ['Spotify', 'Google Chrome', 'Discord', 'Zoom', 'Music', 'OBS Studio', 'Firefox', 'Slack'];
 const MIDI_NAMES = ['Keystation 49', 'Launchpad Mini', 'FCB1010'];
 const PLUGINS = [
-	{ name: 'Pro-Q 3', vendor: 'FabFilter', format: 'clap' as const },
-	{ name: 'Valhalla Supermassive', vendor: 'Valhalla DSP', format: 'clap' as const },
+	{ name: 'Pro-Q 3', vendor: 'FabFilter', format: 'vst3' as const, tags: ['EQ'] },
+	{
+		name: 'Valhalla Supermassive',
+		vendor: 'Valhalla DSP',
+		format: 'clap' as const,
+		tags: ['reverb', 'delay'],
+		description: 'Massive reverbs and long, warped echoes'
+	},
 	{ name: 'AUDelay', vendor: 'Apple', format: 'au' as const },
-	{ name: 'Surge XT', vendor: 'Surge Synth Team', format: 'clap' as const, instrument: true },
+	{ name: 'Surge XT', vendor: 'Surge Synth Team', format: 'clap' as const, instrument: true, tags: ['synthesizer'], description: 'Hybrid synthesizer' },
 	{ name: 'OTT', vendor: 'Xfer Records', format: 'au' as const },
-	{ name: 'Vital', vendor: 'Matt Tytel', format: 'clap' as const, instrument: true }
+	{ name: 'Vital', vendor: 'Matt Tytel', format: 'clap' as const, instrument: true, tags: ['synthesizer'] }
 ];
 const PARAM_NAMES = ['Gain', 'Mix', 'Frequency', 'Resonance', 'Attack', 'Release', 'Drive', 'Width', 'Output', 'Mode'];
 const PEER_NAMES = ['Alex', 'Sam', 'Jordan', 'Riley', 'Casey'];
@@ -102,12 +108,14 @@ export function mockPlugins(env: MockEnv): PluginDescriptor[] {
 	return take(PLUGINS, env.plugins).map((p, i) => ({
 		uid: `plugin-${i + 1}`,
 		format: p.format,
-		path: `/Library/Audio/Plug-Ins/${p.format.toUpperCase()}/${p.name}.${p.format === 'clap' ? 'clap' : 'component'}`,
+		path: `/Library/Audio/Plug-Ins/${p.format.toUpperCase()}/${p.name}.${p.format === 'au' ? 'component' : p.format}`,
 		pluginId: `com.example.plugin${i + 1}`,
 		name: p.name,
 		vendor: p.vendor,
 		version: '1.0.0',
-		instrument: p.instrument ?? false
+		instrument: p.instrument ?? false,
+		tags: p.tags ?? [],
+		description: p.description ?? ''
 	}));
 }
 

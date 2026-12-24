@@ -88,6 +88,18 @@ impl PluginBackend for ClapBackend {
             if !instrument && !desc.features().any(|f| f == AUDIO_EFFECT) {
                 continue;
             }
+            let tags = desc
+                .features()
+                .filter(|f| *f != INSTRUMENT && *f != AUDIO_EFFECT)
+                .filter_map(|f| f.to_str().ok())
+                .map(str::to_string)
+                .collect();
+            let description = desc
+                .description()
+                .and_then(|c| c.to_str().ok())
+                .unwrap_or("")
+                .trim()
+                .to_string();
             out.push(PluginDescriptor {
                 uid: format!("clap:{path_str}:{id}"),
                 format: PluginFormat::Clap,
@@ -97,6 +109,8 @@ impl PluginBackend for ClapBackend {
                 vendor,
                 version,
                 instrument,
+                tags,
+                description,
             });
         }
         Ok(out)

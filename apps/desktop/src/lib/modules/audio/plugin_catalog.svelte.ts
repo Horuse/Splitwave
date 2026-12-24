@@ -1,4 +1,6 @@
+import { modalManager, type ModalParams } from '$lib/modules/overlay/modal';
 import { methods } from './methods';
+import PluginPickerModal from './ui/plugin_picker_modal.svelte';
 import type { PluginDescriptor } from './types';
 
 /**
@@ -29,6 +31,15 @@ class PluginCatalog {
 	/** Reopens every bundle, including ones that failed to load before. */
 	rescan(): Promise<void> {
 		return this.#scan(true);
+	}
+
+	/** Asks the user for a plugin; undefined when they dismiss the window. */
+	pick(current: string | null): Promise<string | undefined> {
+		return modalManager.open<string, ModalParams & { catalog: PluginCatalog; current: string | null }>('Choose a plugin', PluginPickerModal, {
+			size: 'lg',
+			catalog: this,
+			current
+		});
 	}
 
 	#scan(full: boolean): Promise<void> {

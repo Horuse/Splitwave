@@ -9,7 +9,7 @@ order: 5
 	import socket from '../../media/plugin_passthrough_socket.png';
 </script>
 
-The **Plugin** node runs a third-party audio plugin inside your pipeline. Splitwave hosts **CLAP**, **VST3** and, on macOS, **Audio Unit** plugins. Pick one from the list in the node; use **Rescan** if you just installed it.
+The **Plugin** node runs a third-party audio plugin inside your pipeline. Splitwave hosts **CLAP**, **VST3** and, on macOS, **Audio Unit** plugins. Press **Choose a plugin** to open the list: search it by name, vendor or type, and show only effects, only instruments or only one format. Use **Rescan** if you just installed a plugin.
 
 The pipeline has to be running for the plugin to load, so the plugin window button works only while it runs.
 

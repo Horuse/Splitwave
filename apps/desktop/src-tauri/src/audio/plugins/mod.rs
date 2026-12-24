@@ -63,6 +63,10 @@ pub struct PluginDescriptor {
     pub version: String,
     /// Plays the notes it is sent, rather than processing audio.
     pub instrument: bool,
+    /// What the plugin says it is, in its own words: `Reverb`, `Dynamics`.
+    pub tags: Vec<String>,
+    /// The plugin's own one-line description. Only CLAP has one.
+    pub description: String,
 }
 
 /// A pluggable format backend. One deterministic scan path per format; a bundle

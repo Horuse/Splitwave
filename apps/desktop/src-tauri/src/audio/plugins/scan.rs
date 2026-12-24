@@ -318,6 +318,8 @@ mod tests {
             let path = path.to_string_lossy().into_owned();
             Ok(vec![PluginDescriptor {
                 instrument: false,
+                tags: Vec::new(),
+                description: String::new(),
                 uid: format!("fake:{path}"),
                 format: PluginFormat::Clap,
                 path,

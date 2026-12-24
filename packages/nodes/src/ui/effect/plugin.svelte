@@ -1,12 +1,13 @@
 <script lang="ts">
 	import { untrack } from 'svelte';
-	import { Button, Combobox, Input, Knob, RescanButton, ScrollArea, Slider, Toggle, Tooltip } from '@splitwave/ui';
+	import { Button, Input, Knob, ScrollArea, Slider, Toggle, Tooltip } from '@splitwave/ui';
 	import { slide } from 'svelte/transition';
 	import { useSvelteFlow, type Node, type NodeProps } from '@xyflow/svelte';
 	import type { PluginNodeData } from '@splitwave/nodes';
 	import Wrapper from '../node.svelte';
 	import Plug from '~icons/fluent/plug-connected-16-filled';
 	import Refresh from '~icons/fluent/arrow-clockwise-16-filled';
+	import Midi from '~icons/fluent/midi-16-filled';
 	import WindowOff from '~icons/fluent/window-multiple-off-16-regular';
 	import WindowNew from '~icons/fluent/window-new-16-regular';
 	import PinOn from '~icons/fluent/pin-12-filled';
@@ -36,16 +37,12 @@
 
 	const noPlugins = $derived(engine.plugins.scanned && !engine.plugins.scanning && engine.plugins.plugins.length === 0 && !data.path);
 
-	const options = $derived(
-		engine.plugins.plugins.map((p) => ({
-			value: p.uid,
-			label: p.name,
-			subtitle: p.instrument ? (p.vendor ? `Instrument by ${p.vendor}` : 'Instrument') : p.vendor || null,
-			badge: p.format
-		}))
-	);
+	async function choose() {
+		const uid = await engine.plugins.pick(currentUid);
+		if (uid && uid !== currentUid) select(uid);
+	}
 
-	function select(uid: string | null) {
+	function select(uid: string) {
 		const desc = engine.plugins.plugins.find((p) => p.uid === uid);
 		flow.updateNodeData(id, {
 			// The engine dispatches on this, so it is stored rather than guessed
@@ -74,6 +71,7 @@
 	const hasLayout = $derived(data.layout?.midiIn !== undefined);
 	// An instrument takes no audio, so it has no audio inputs to wire.
 	const takesAudio = $derived(!data.layout || data.layout.inputs.some((bus) => bus.main));
+	const isInstrument = $derived(engine.plugins.plugins.find((p) => p.uid === currentUid)?.instrument ?? !!(data.layout?.midiIn && !takesAudio));
 	let probeError = $state<string | null>(null);
 
 	$effect(() => {
@@ -391,18 +389,16 @@
 		{:else}
 			<div class="flex items-center gap-1.5">
 				<div class="min-w-0 flex-1">
-					<Combobox
-						class="nodrag nopan"
-						{options}
-						value={currentUid}
-						placeholder={data.name || (engine.plugins.scanning ? 'Scanning...' : 'Choose a plugin')}
-						emptyHint={engine.plugins.scanning ? 'Scanning...' : 'No plugins found'}
-						onOpen={() => engine.plugins.refresh()}
-						onChange={select}>
-						{#snippet footer()}
-							<RescanButton onRescan={() => engine.plugins.rescan()} />
-						{/snippet}
-					</Combobox>
+					<Button class="nodrag nopan w-full justify-start text-xs" onclick={choose}>
+						{#if data.path}
+							{#if isInstrument}<Midi class="size-4 shrink-0" />{:else}<Plug class="size-4 shrink-0" />{/if}
+							<span class="min-w-0 flex-1 truncate text-left">{data.name || 'Plugin'}</span>
+							{#if data.format}<span class="shrink-0 text-[10px] text-neutral-900 uppercase">{data.format}</span>{/if}
+						{:else}
+							<span class="min-w-0 flex-1 truncate text-left">{engine.plugins.scanning ? 'Scanning...' : 'Choose a plugin'}</span>
+							<Chevron class="size-3 shrink-0" />
+						{/if}
+					</Button>
 				</div>
 				{#if data.path}
 					{#if canOpenEditor && status.hasEditor}

@@ -15,7 +15,7 @@ export interface AudioApplication {
 
 export interface PluginDescriptor {
 	uid: string;
-	format: 'clap' | 'au';
+	format: 'clap' | 'au' | 'vst3';
 	path: string;
 	pluginId: string;
 	name: string;
@@ -23,6 +23,10 @@ export interface PluginDescriptor {
 	version: string;
 	/** Plays the notes it is sent, rather than processing audio. */
 	instrument: boolean;
+	/** What the plugin says it is, in its own words. */
+	tags: string[];
+	/** The plugin's own one-line description; empty when it has none. */
+	description: string;
 }
 
 export interface PluginStatus {

@@ -119,26 +119,53 @@ objc2::define_class!(
         #[unsafe(method(onFrameChanged:))]
         unsafe fn on_frame_changed(&self, notification: *mut objc2::runtime::AnyObject) {
             let node_id = self.ivars();
-            if let Some(win) = editor::window_for(node_id) {
-                let view: *mut objc2::runtime::AnyObject = objc2::msg_send![notification, object];
-                if !view.is_null() {
-                    let frame: objc2_foundation::NSRect = objc2::msg_send![view, frame];
-                    let w = frame.size.width.round() as u32;
-                    let h = frame.size.height.round() as u32;
-                    if let Some((valid_w, valid_h)) = editor::valid_gui_size(w, h) {
-                        editor::request_resize(&win, node_id, valid_w, valid_h);
-                        if frame.origin.x != 0.0 || frame.origin.y != 0.0 {
-                            let _: () = objc2::msg_send![
-                                view,
-                                setFrameOrigin: objc2_foundation::NSPoint::new(0.0, 0.0)
-                            ];
-                        }
-                    }
-                }
+            if editor::window_for(node_id).is_none() {
+                return;
+            }
+            let view: *mut objc2::runtime::AnyObject = objc2::msg_send![notification, object];
+            if view.is_null() {
+                return;
+            }
+            let frame: objc2_foundation::NSRect = objc2::msg_send![view, frame];
+            let w = frame.size.width.round() as u32;
+            let h = frame.size.height.round() as u32;
+            if let Some((w, h)) = editor::valid_gui_size(w, h) {
+                fit_window_to_view(view, w as f64, h as f64);
             }
         }
     }
 );
+
+/// Sizes the window's content to `width` x `height` around the plugin's view.
+///
+/// A view that stretches with its window would be stretched by this very resize,
+/// report its new frame and have the window grown again, without end. So it does
+/// not stretch meanwhile, and the resize is AppKit's own immediate one: Tauri
+/// queues it for later.
+///
+/// SAFETY: `view` is a live NSView; main thread only.
+unsafe fn fit_window_to_view(view: *mut objc2::runtime::AnyObject, width: f64, height: f64) {
+    use objc2::msg_send;
+    use objc2::runtime::AnyObject;
+    use objc2_foundation::{NSPoint, NSRect, NSSize};
+
+    let wanted = NSRect::new(NSPoint::new(0.0, 0.0), NSSize::new(width, height));
+    let parent: *mut AnyObject = msg_send![view, superview];
+    let window: *mut AnyObject = msg_send![view, window];
+    if !parent.is_null() && !window.is_null() {
+        let content: NSRect = msg_send![parent, bounds];
+        if content.size.width.round() != width || content.size.height.round() != height {
+            let stretch: usize = msg_send![view, autoresizingMask];
+            let _: () = msg_send![view, setAutoresizingMask: 0usize];
+            let _: () = msg_send![window, setContentSize: wanted.size];
+            let _: () = msg_send![view, setAutoresizingMask: stretch];
+        }
+    }
+    let frame: NSRect = msg_send![view, frame];
+    if frame != wanted {
+        let _: () = msg_send![view, setFrame: wanted];
+    }
+}
 
 unsafe impl Send for AuFrameObserver {}
 unsafe impl Sync for AuFrameObserver {}
@@ -1019,8 +1046,7 @@ pub(super) fn embed_editor(
         unsafe { msg_send![super(observer), init] };
 
     unsafe {
-        let initial_frame = NSRect::new(NSPoint::new(0.0, 0.0), NSSize::new(width, height));
-        let _: () = msg_send![view, setFrame: initial_frame];
+        fit_window_to_view(view, width, height);
         let _: () = msg_send![view, setPostsFrameChangedNotifications: true];
 
         if let Some(center_class) = AnyClass::get(c"NSNotificationCenter") {

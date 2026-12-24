@@ -36,6 +36,7 @@ class AudioStore {
 	inputDevices = $state<AudioDevice[]>([]);
 	outputDevices = $state<AudioDevice[]>([]);
 	audioApplications = $state<AudioApplication[]>([]);
+	midiDevices = $state<string[]>([]);
 	isRunning = $state(false);
 	runningPipelineId = $state<string | null>(null);
 	startedAt = $state<number | null>(null);
@@ -96,6 +97,10 @@ class AudioStore {
 
 	async refreshOutputDevices(): Promise<void> {
 		this.outputDevices = await methods.listOutputDevices();
+	}
+
+	async refreshMidiDevices(): Promise<void> {
+		this.midiDevices = await methods.listMidiDevices();
 	}
 
 	async refreshAudioApplications(): Promise<void> {

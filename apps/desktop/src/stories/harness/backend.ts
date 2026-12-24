@@ -21,6 +21,7 @@ export interface MockEnv {
 	deviceSampleRate: number;
 	deviceVolume: 'supported' | 'unsupported' | 'unsynced';
 	apps: number;
+	midiDevices: number;
 	capturePermission: 'none' | 'allowed' | 'denied' | 'unknown';
 	plugins: number;
 	pluginParams: number;
@@ -50,6 +51,7 @@ export const DEFAULT_ENV: MockEnv = {
 	deviceSampleRate: 48_000,
 	deviceVolume: 'supported',
 	apps: 4,
+	midiDevices: 2,
 	capturePermission: 'none',
 	plugins: 4,
 	pluginParams: 6,
@@ -68,13 +70,14 @@ export const DEFAULT_ENV: MockEnv = {
 const INPUT_NAMES = ['MacBook Pro Microphone', 'Scarlett 2i2 USB', 'Splitwave', 'AirPods Pro', 'Shure MV7', 'RODECaster Pro II'];
 const OUTPUT_NAMES = ['MacBook Pro Speakers', 'Scarlett 2i2 USB', 'Splitwave', 'AirPods Pro', 'LG UltraFine Display', 'BlackHole 16ch'];
 const APP_NAMES = ['Spotify', 'Google Chrome', 'Discord', 'Zoom', 'Music', 'OBS Studio', 'Firefox', 'Slack'];
+const MIDI_NAMES = ['Keystation 49', 'Launchpad Mini', 'FCB1010'];
 const PLUGINS = [
 	{ name: 'Pro-Q 3', vendor: 'FabFilter', format: 'clap' as const },
 	{ name: 'Valhalla Supermassive', vendor: 'Valhalla DSP', format: 'clap' as const },
 	{ name: 'AUDelay', vendor: 'Apple', format: 'au' as const },
-	{ name: 'Surge XT', vendor: 'Surge Synth Team', format: 'clap' as const },
+	{ name: 'Surge XT', vendor: 'Surge Synth Team', format: 'clap' as const, instrument: true },
 	{ name: 'OTT', vendor: 'Xfer Records', format: 'au' as const },
-	{ name: 'Vital', vendor: 'Matt Tytel', format: 'clap' as const }
+	{ name: 'Vital', vendor: 'Matt Tytel', format: 'clap' as const, instrument: true }
 ];
 const PARAM_NAMES = ['Gain', 'Mix', 'Frequency', 'Resonance', 'Attack', 'Release', 'Drive', 'Width', 'Output', 'Mode'];
 const PEER_NAMES = ['Alex', 'Sam', 'Jordan', 'Riley', 'Casey'];
@@ -103,7 +106,8 @@ export function mockPlugins(env: MockEnv): PluginDescriptor[] {
 		pluginId: `com.example.plugin${i + 1}`,
 		name: p.name,
 		vendor: p.vendor,
-		version: '1.0.0'
+		version: '1.0.0',
+		instrument: p.instrument ?? false
 	}));
 }
 
@@ -175,6 +179,8 @@ export function installMockBackend(env: MockEnv): void {
 					return inputs;
 				case 'list_output_devices':
 					return outputs;
+				case 'list_midi_devices':
+					return take(MIDI_NAMES, env.midiDevices);
 				case 'list_audio_applications':
 					return apps;
 				case 'get_app_icons':
@@ -209,11 +215,17 @@ export function installMockBackend(env: MockEnv): void {
 					const path = nodeData(String(args.nodeId))?.path;
 					return { path: env.running && path ? path : null, hasEditor: env.pluginEditor, copies: env.running && path ? env.pluginCopies : 0 };
 				}
-				case 'probe_plugin_ports':
+				case 'probe_plugin_ports': {
+					const instrument = plugins.some((p) => p.pluginId === args.pluginId && p.instrument);
 					return {
-						inputs: [{ name: 'Main', channels: 2, main: true }, ...(env.pluginSidechain ? [{ name: 'Sidechain', channels: 2, main: false }] : [])],
-						outputs: [{ name: 'Main', channels: 2, main: true }]
+						inputs: [
+							...(instrument ? [] : [{ name: 'Main', channels: 2, main: true }]),
+							...(env.pluginSidechain ? [{ name: 'Sidechain', channels: 2, main: false }] : [])
+						],
+						outputs: [{ name: 'Main', channels: 2, main: true }],
+						midiIn: instrument
 					};
+				}
 				case 'get_plugin_params': {
 					const id = String(args.nodeId);
 					if (!params.has(id)) params.set(id, mockParams(env.pluginParams));

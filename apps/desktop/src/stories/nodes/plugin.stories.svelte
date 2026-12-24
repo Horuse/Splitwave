@@ -50,5 +50,6 @@
 <Story name="Copies off, wide node" args={{ running: true, autoCopies: false, wiredInputs: 4 }} {template} />
 <Story name="No editor" args={{ running: true, pluginEditor: false }} {template} />
 <Story name="AU plugin" args={{ plugin: 3, running: true }} {template} />
+<Story name="Instrument" args={{ plugin: 4, running: true, wiredInputs: 0 }} {template} />
 <Story name="No plugins installed" args={{ plugin: 0, plugins: 0 }} {template} />
 <Story name="Bypassed" args={{ bypassed: true }} {template} />

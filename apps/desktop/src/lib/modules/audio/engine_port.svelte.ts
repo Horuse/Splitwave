@@ -44,9 +44,13 @@ export const appEnginePort: EnginePort = {
 	get audioApplications() {
 		return audioStore.audioApplications;
 	},
+	get midiDevices() {
+		return audioStore.midiDevices;
+	},
 	refreshInputDevices: () => audioStore.refreshInputDevices(),
 	refreshOutputDevices: () => audioStore.refreshOutputDevices(),
 	refreshAudioApplications: () => audioStore.refreshAudioApplications(),
+	refreshMidiDevices: () => audioStore.refreshMidiDevices(),
 	deviceInfo: (target) => useDeviceInfo(target),
 	deviceVolume: (kind, deviceId) => deviceVolume(kind, deviceId),
 	playCue: (deviceId, muted, gain, beep) => methods.playCue(deviceId, muted, gain, beep),

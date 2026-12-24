@@ -29,6 +29,7 @@ const ENV_ARG_TYPES: Record<keyof MockEnv, InputType> = {
 	deviceSampleRate: { control: 'select', options: [44_100, 48_000, 88_200, 96_000] },
 	deviceVolume: { control: 'inline-radio', options: ['supported', 'unsupported', 'unsynced'] },
 	apps: { control: range(0, 8) },
+	midiDevices: { control: range(0, 3) },
 	capturePermission: { control: 'inline-radio', options: ['none', 'allowed', 'denied', 'unknown'] },
 	plugins: { control: range(0, 6) },
 	pluginParams: { control: range(0, 10) },

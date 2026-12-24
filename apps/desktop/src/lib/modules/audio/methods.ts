@@ -43,6 +43,7 @@ export const methods = {
 		listen<string>('plugin://editor-closed', (e) => cb(e.payload)).then((un) => un),
 	listInputDevices: (): Promise<AudioDevice[]> => invoke<AudioDevice[]>('list_input_devices'),
 	listOutputDevices: (): Promise<AudioDevice[]> => invoke<AudioDevice[]>('list_output_devices'),
+	listMidiDevices: (): Promise<string[]> => invoke<string[]>('list_midi_devices'),
 	playCue: (deviceId: string, muted: boolean, gain: number, beep = false): Promise<void> => invoke('play_cue', { deviceId, muted, gain, beep }),
 	listAudioApplications: (): Promise<AudioApplication[]> => invoke<AudioApplication[]>('list_audio_applications'),
 	getAppIcons: (bundleIds: string[]): Promise<Record<string, string>> => invoke<Record<string, string>>('get_app_icons', { bundleIds }),

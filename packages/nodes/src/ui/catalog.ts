@@ -11,6 +11,7 @@ import ChevronDoubleRightIcon from '~icons/fluent/chevron-double-right-20-filled
 import DataBarIcon from '~icons/fluent/data-bar-vertical-16-filled';
 import GaugeIcon from '~icons/fluent/gauge-16-filled';
 import MicIcon from '~icons/fluent/mic-16-filled';
+import MidiIcon from '~icons/fluent/midi-16-filled';
 import MusicNoteIcon from '~icons/fluent/music-note-2-16-filled';
 import PeopleTeamIcon from '~icons/fluent/people-team-16-filled';
 import PlugIcon from '~icons/fluent/plug-connected-16-filled';
@@ -243,7 +244,7 @@ export const registry: Record<NodeKind, NodeRegistryEntry> = {
 		kind: 'plugin',
 		category: 'effect',
 		label: 'Plugin',
-		description: 'Host a third-party CLAP audio plugin as a node — scan installed plugins and route channels through it like any effect.',
+		description: 'Host an installed CLAP, VST3 or AU plugin: an effect for the audio going through it, or an instrument played over MIDI.',
 		icon: PlugIcon,
 		defaultData: DEFAULT_NODE_DATA['plugin']
 	}),
@@ -342,6 +343,14 @@ export const registry: Record<NodeKind, NodeRegistryEntry> = {
 		description: 'High while its input is louder than the threshold, held a moment after it drops so speech does not flicker.',
 		icon: GaugeIcon,
 		defaultData: DEFAULT_NODE_DATA['levelTrigger']
+	}),
+	midiInput: entry<'midiInput'>({
+		kind: 'midiInput',
+		category: 'input',
+		label: 'MIDI Input',
+		description: 'Notes, pedals and controls from a MIDI keyboard or controller, to play an instrument plugin with.',
+		icon: MidiIcon,
+		defaultData: DEFAULT_NODE_DATA['midiInput']
 	})
 };
 

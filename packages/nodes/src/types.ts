@@ -23,6 +23,7 @@ import type { DeEsserData } from './generated/DeEsserData';
 import type { MicrophoneData } from './generated/MicrophoneData';
 import type { NetReceiverData } from './generated/NetReceiverData';
 import type { NetSenderData } from './generated/NetSenderData';
+import type { MidiInputData } from './generated/MidiInputData';
 import type { MuteData } from './generated/MuteData';
 import type { NoiseGateData } from './generated/NoiseGateData';
 import type { NoiseSuppressorData } from './generated/NoiseSuppressorData';
@@ -105,6 +106,7 @@ export type WebRtcCollaboratorNodeData = XyData<WebRtcCollaboratorData & { name?
 export type NetReceiverNodeData = XyData<NetReceiverData>;
 export type NetSenderNodeData = XyData<NetSenderData>;
 export type KeyInputNodeData = XyData<KeyInputData>;
+export type MidiInputNodeData = XyData<MidiInputData>;
 export type ToggleNodeData = XyData<ToggleData>;
 export type CycleNodeData = XyData<CycleData>;
 export type TimerNodeData = XyData<TimerData>;
@@ -155,6 +157,7 @@ export type NodeDataMap = {
 	switch: SwitchNodeData;
 	select: SelectNodeData;
 	levelTrigger: LevelTriggerNodeData;
+	midiInput: MidiInputNodeData;
 };
 
 export type AnyNodeData = NodeDataMap[NodeKind];

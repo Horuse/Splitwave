@@ -21,6 +21,8 @@ export interface PluginDescriptor {
 	name: string;
 	vendor: string;
 	version: string;
+	/** Plays the notes it is sent, rather than processing audio. */
+	instrument: boolean;
 }
 
 export interface PluginStatus {

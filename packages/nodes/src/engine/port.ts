@@ -161,9 +161,12 @@ export interface EnginePort {
 	readonly inputDevices: AudioDevice[];
 	readonly outputDevices: AudioDevice[];
 	readonly audioApplications: AudioApplication[];
+	/** Names of the connected MIDI inputs. */
+	readonly midiDevices: string[];
 	refreshInputDevices(): Promise<void>;
 	refreshOutputDevices(): Promise<void>;
 	refreshAudioApplications(): Promise<void>;
+	refreshMidiDevices(): Promise<void>;
 	/** Call during component init: the state follows the device while the component lives. */
 	deviceInfo(target: DeviceInfoTarget): DeviceInfoState;
 	/** Call during component init: the state follows the device while the component lives. */

@@ -23,6 +23,7 @@ const CHANNEL_PALETTE = [
 ];
 
 const NEUTRAL = '#a3a3a3';
+const MIDI_COLOR = '#e879f9';
 
 export function channelColor(index: number): string {
 	return CHANNEL_PALETTE[index % CHANNEL_PALETTE.length];
@@ -74,6 +75,11 @@ export function controlEdgeStyle(side: 'source' | 'target'): string {
 	return `${SOCKET_AREA}${edgeOffset(side)}`;
 }
 
+/** MIDI sockets are round, next to the flat pins of audio and the diamonds of control. */
+export function midiEdgeStyle(side: 'source' | 'target'): string {
+	return `${handleStyle(MIDI_COLOR)};width:10px !important;height:10px !important;border-radius:9999px !important;${edgeOffset(side)}`;
+}
+
 /** An action input sits on the node's top border, `lift` px above the
  * button it presses, so its cable never runs under the node. */
 export function controlTopStyle(lift: number): string {
@@ -87,9 +93,10 @@ export interface Slot {
 }
 
 /** Edge colour for a source handle: per-channel handles take their channel's
- * colour, bus and per-peer mixes stay neutral. */
+ * colour, MIDI has one of its own, bus and per-peer mixes stay neutral. */
 export function handleColor(handle: string | null | undefined): string {
 	const p = parsePort(handle);
+	if (p?.signal === 'midi') return MIDI_COLOR;
 	if (p?.signal !== 'audio') return NEUTRAL;
 	const port = p.port.kind === 'branch' ? p.port.port : p.port;
 	if (port.kind === 'channel') return channelColor(port.ch - 1);

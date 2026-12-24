@@ -13,8 +13,9 @@
 	interface Props {
 		audio: number;
 		control: number;
+		midi: number;
 	}
-	let { audio, control }: Props = $props();
+	let { audio, control, midi }: Props = $props();
 
 	const nodeTypes = { sockets: StubSockets };
 	const edgeTypes = { channel: ChannelEdge };
@@ -22,7 +23,8 @@
 	function build(): { nodes: Node[]; edges: Edge[] } {
 		const handles = [
 			...Array.from({ length: audio }, (_, i) => channelHandle(i + 1)),
-			...Array.from({ length: control }, (_, i) => controlHandle(`c${i + 1}`))
+			...Array.from({ length: control }, (_, i) => controlHandle(`c${i + 1}`)),
+			...Array.from({ length: midi }, (_, i) => `midi:m${i + 1}`)
 		];
 		return {
 			nodes: [

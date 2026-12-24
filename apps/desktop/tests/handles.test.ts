@@ -3,6 +3,8 @@ import {
 	branchChannelOf,
 	branchHandle,
 	canConnect,
+	MIDI_IN,
+	MIDI_OUT,
 	channelHandle,
 	channelOf,
 	controlHandle,
@@ -57,6 +59,7 @@ describe('parsePort', () => {
 			'audio:branch0:ch1',
 			'audio:branch1',
 			'audio:branch1:branch2:ch1',
+			'midi:',
 			'video:main',
 			'',
 			null,
@@ -98,5 +101,8 @@ describe('canConnect', () => {
 		expect(canConnect(channelHandle(1), controlHandle('power'))).toBe(false);
 		expect(canConnect(controlHandle('out'), MAIN_HANDLE)).toBe(false);
 		expect(canConnect(null, MAIN_HANDLE)).toBe(false);
+		expect(canConnect(MIDI_OUT, MIDI_IN)).toBe(true);
+		expect(canConnect(MIDI_OUT, MAIN_HANDLE)).toBe(false);
+		expect(canConnect(controlHandle('out'), MIDI_IN)).toBe(false);
 	});
 });

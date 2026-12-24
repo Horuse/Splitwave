@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { useConnection } from '@xyflow/svelte';
-	import { CONTROL_DASH, channelColor, channelHandle, channelOf, signalOf } from '$lib/modules/flow/utils';
+	import { CONTROL_DASH, channelColor, channelHandle, channelOf, handleColor, signalOf } from '$lib/modules/flow/utils';
 	import { edgePath } from '../edge_settings.svelte';
 	import { channelSelection } from '$lib/modules/flow/stores.svelte';
 
@@ -38,7 +38,7 @@
 
 		return points.map((p) => ({
 			ch: p.ch,
-			color: p.ch === null ? '#a3a3a3' : channelColor(p.ch - 1),
+			color: p.ch === null ? handleColor(c.fromHandle?.id) : channelColor(p.ch - 1),
 			path: edgePath({
 				sourceX: p.x,
 				sourceY: p.y,

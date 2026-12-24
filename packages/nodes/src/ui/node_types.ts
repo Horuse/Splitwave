@@ -27,6 +27,7 @@ import Plugin from './effect/plugin.svelte';
 import WebRtcCollaborator from './effect/webrtc_collaborator.svelte';
 import NetReceiver from './input/net_receiver.svelte';
 import NetSender from './output/net_sender.svelte';
+import MidiInput from './input/midi_input.svelte';
 import KeyInput from './control/key_input.svelte';
 import Toggle from './control/toggle.svelte';
 import Logic from './control/logic.svelte';
@@ -74,5 +75,6 @@ export const nodeTypes: Record<NodeKind, Component<any>> = {
 	if: If,
 	switch: Switch,
 	select: Select,
-	levelTrigger: LevelTrigger
+	levelTrigger: LevelTrigger,
+	midiInput: MidiInput
 };

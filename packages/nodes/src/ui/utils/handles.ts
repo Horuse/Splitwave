@@ -2,7 +2,7 @@
 // builds or reads that format; the engine parses the same grammar in
 // `src-tauri/src/audio/port.rs`.
 
-export type Signal = 'audio' | 'control';
+export type Signal = 'audio' | 'control' | 'midi';
 
 export type AudioPort =
 	| { kind: 'main' }
@@ -13,7 +13,7 @@ export type AudioPort =
 	| { kind: 'pluginSidechain'; n: number }
 	| { kind: 'branch'; branch: number; port: AudioPort };
 
-export type Port = { signal: 'audio'; port: AudioPort } | { signal: 'control'; name: string };
+export type Port = { signal: 'audio'; port: AudioPort } | { signal: 'control' | 'midi'; name: string };
 
 /** A node's whole bus. */
 export const MAIN_HANDLE = 'audio:main';
@@ -42,6 +42,9 @@ export function branchHandle(branch: number, ch: number): string {
 export function controlHandle(name: string): string {
 	return `control:${name}`;
 }
+
+export const MIDI_IN = 'midi:in';
+export const MIDI_OUT = 'midi:out';
 
 export const CONTROL_IN = controlHandle('in');
 export const CONTROL_OUT = controlHandle('out');
@@ -101,6 +104,8 @@ export function parsePort(handle: string | null | undefined): Port | null {
 		}
 		case 'control':
 			return rest ? { signal: 'control', name: rest } : null;
+		case 'midi':
+			return rest ? { signal: 'midi', name: rest } : null;
 		default:
 			return null;
 	}

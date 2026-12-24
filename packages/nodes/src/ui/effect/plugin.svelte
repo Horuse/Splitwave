@@ -13,7 +13,8 @@
 	import PinOff from '~icons/fluent/pin-12-regular';
 	import Chevron from '~icons/fluent/chevron-right-12-filled';
 	import PluginPresets from './_plugin_presets.svelte';
-	import { pluginSidechainHandle } from '../utils';
+	import MidiPort from '../_midi_port.svelte';
+	import { MIDI_IN, pluginSidechainHandle } from '../utils';
 	import { getEnginePort, type PluginParam, type PluginStatus } from '../../engine';
 
 	const engine = getEnginePort();
@@ -39,7 +40,7 @@
 		engine.plugins.plugins.map((p) => ({
 			value: p.uid,
 			label: p.name,
-			subtitle: p.vendor || null,
+			subtitle: p.instrument ? (p.vendor ? `Instrument by ${p.vendor}` : 'Instrument') : p.vendor || null,
 			badge: p.format
 		}))
 	);
@@ -70,7 +71,9 @@
 	// object, which would rerun the probe.
 	const pluginFormat = $derived(data.format);
 	const pluginUid = $derived(data.pluginId);
-	const hasLayout = $derived(!!data.layout);
+	const hasLayout = $derived(data.layout?.midiIn !== undefined);
+	// An instrument takes no audio, so it has no audio inputs to wire.
+	const takesAudio = $derived(!data.layout || data.layout.inputs.some((bus) => bus.main));
 	let probeError = $state<string | null>(null);
 
 	$effect(() => {
@@ -364,7 +367,7 @@
 	label={data.name || 'Plugin'}
 	icon={Plug}
 	accent="effect"
-	hasInput
+	hasInput={takesAudio}
 	hasOutput
 	channelIo
 	{processedChannels}
@@ -374,6 +377,9 @@
 	bypassed={data.bypassed}
 	onBypass={toggleBypass}>
 	<div class="flex w-64 flex-col gap-2">
+		{#if data.layout?.midiIn}
+			<MidiPort id={MIDI_IN} side="target" />
+		{/if}
 		{#if noPlugins}
 			<div class="flex items-center justify-between gap-2 rounded-lg bg-(--field-bg) py-1 pr-1 pl-2.5">
 				<span class="text-xs whitespace-nowrap text-neutral-900">No plugins installed</span>
@@ -420,18 +426,20 @@
 		{/if}
 
 		{#if data.path}
-			<Tooltip
-				text={canCopy
-					? 'A node wider than the plugin runs one copy of it per group of channels, so every channel is processed. Off: one copy, and the other channels pass through untouched.'
-					: 'This plugin changes the channel count (its input and output differ), so it always runs as one copy.'}>
-				<Toggle
-					class="nodrag nopan"
-					size="sm"
-					label="Copy per channel group"
-					disabled={!canCopy}
-					checked={canCopy && (data.autoCopies ?? true)}
-					onChange={setAutoCopies} />
-			</Tooltip>
+			{#if takesAudio}
+				<Tooltip
+					text={canCopy
+						? 'A node wider than the plugin runs one copy of it per group of channels, so every channel is processed. Off: one copy, and the other channels pass through untouched.'
+						: 'This plugin changes the channel count (its input and output differ), so it always runs as one copy.'}>
+					<Toggle
+						class="nodrag nopan"
+						size="sm"
+						label="Copy per channel group"
+						disabled={!canCopy}
+						checked={canCopy && (data.autoCopies ?? true)}
+						onChange={setAutoCopies} />
+				</Tooltip>
+			{/if}
 			<Tooltip
 				text="Keep this plugin's settings in the project, so they come back after the pipeline stops or the project is reopened. Off: the plugin starts from its defaults.">
 				<Toggle class="nodrag nopan" size="sm" label="Save settings" checked={saving} onChange={setSaveParams} />
@@ -447,7 +455,7 @@
 		{#if engine.plugins.error}
 			<p class="text-xs text-red-500">Plugin scan failed: {engine.plugins.error}</p>
 		{/if}
-		{#if probeError}
+		{#if probeError && !data.layout}
 			<p class="text-xs text-red-500">Could not read the plugin's ports, so the node stays silent: {probeError}</p>
 		{/if}
 		{#if editorError}

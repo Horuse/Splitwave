@@ -61,6 +61,8 @@ pub struct PluginDescriptor {
     pub name: String,
     pub vendor: String,
     pub version: String,
+    /// Plays the notes it is sent, rather than processing audio.
+    pub instrument: bool,
 }
 
 /// A pluggable format backend. One deterministic scan path per format; a bundle
@@ -108,5 +110,47 @@ pub(crate) mod test_util {
         LOCK.get_or_init(|| Mutex::new(()))
             .lock()
             .unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// Peaks an instrument plays before a note, while it is held, and long after
+    /// it is let go.
+    #[derive(Debug)]
+    pub struct Played {
+        pub before: f32,
+        pub held: f32,
+        pub after: f32,
+    }
+
+    pub fn play_note(node: &mut super::host_api::HostedNode) -> Played {
+        use crate::audio::effects::Effect;
+        use crate::audio::midi::MidiQueue;
+
+        const FRAMES: usize = 512;
+        let queue = std::sync::Arc::new(MidiQueue::new());
+        node.listen_midi(queue.clone(), 48_000);
+        let width =
+            node.in_channels().max(node.out_channels()) + node.aux_buses().iter().sum::<usize>();
+        let mut peak = |blocks: usize| {
+            let mut peak = 0.0f32;
+            for _ in 0..blocks {
+                let mut block = vec![0.0f32; FRAMES * width];
+                node.process(&mut block, FRAMES);
+                assert!(block.iter().all(|s| s.is_finite()));
+                peak = block.iter().fold(peak, |a, s| a.max(s.abs()));
+            }
+            peak
+        };
+        let before = peak(20);
+        queue.push([0x90, 60, 110]);
+        let held = peak(100);
+        queue.push([0x80, 60, 0]);
+        // Ten seconds for the release and any reverb to die away.
+        peak(940);
+        let after = peak(20);
+        Played {
+            before,
+            held,
+            after,
+        }
     }
 }

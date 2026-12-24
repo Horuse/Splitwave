@@ -24,13 +24,14 @@ use clack_extensions::gui::{
     GuiApiType, GuiConfiguration, GuiSize, HostGui, HostGuiImpl, PluginGui, Window as ClackWindow,
 };
 use clack_extensions::latency::PluginLatency;
+use clack_extensions::note_ports::{NoteDialect, NotePortInfoBuffer, PluginNotePorts};
 use clack_extensions::params::{ParamInfoBuffer, ParamInfoFlags, PluginParams};
 use clack_extensions::state::{HostState as HostStateExt, HostStateImpl, PluginState};
 use clack_extensions::timer::{HostTimer, HostTimerImpl, PluginTimer, TimerId};
 use clack_host::prelude::*;
 
 use super::host_api::{AliveFlag, EditorSize, PluginParamInfo, PortBus, PortLayout};
-use super::node::PluginNode;
+use super::node::{NoteInput, PluginNode};
 use super::{editor, ParamRing};
 
 /// Below this a reported size is treated as a placeholder/minimum, not usable.
@@ -259,6 +260,26 @@ impl ClapInstance {
         PortLayout {
             inputs: read_ports(ports.as_ref(), &mut self.instance, true),
             outputs: read_ports(ports.as_ref(), &mut self.instance, false),
+            midi_in: self.note_input().is_some(),
+        }
+    }
+
+    /// How the plugin's first note port takes notes. Raw MIDI is preferred: it
+    /// also carries pedals, wheels and pressure.
+    fn note_input(&mut self) -> Option<NoteInput> {
+        let ports = self
+            .instance
+            .plugin_handle()
+            .get_extension::<PluginNotePorts>()?;
+        let mut buf = NotePortInfoBuffer::default();
+        let port = ports.get(&mut self.instance.plugin_handle(), 0, true, &mut buf)?;
+        let takes = |d| port.supported_dialects.supports(d);
+        if takes(NoteDialect::Midi) {
+            Some(NoteInput::Midi)
+        } else if takes(NoteDialect::Clap) {
+            Some(NoteInput::Clap)
+        } else {
+            None
         }
     }
 
@@ -299,8 +320,9 @@ impl ClapInstance {
             .map(|ext| ext.get(&mut self.instance.plugin_handle()) as usize)
             .unwrap_or(0);
 
+        let notes = self.note_input();
         Ok(PluginNode::new(
-            processor, &in_buses, &out_buses, max_frames, params, alive, latency,
+            processor, &in_buses, &out_buses, max_frames, params, alive, latency, notes,
         ))
     }
 
@@ -758,6 +780,30 @@ mod tests {
                 continue;
             }
             drop(node);
+        }
+    }
+
+    /// An installed instrument may need samples nobody loaded, so silence is
+    /// reported; a note that never ends is a failure.
+    #[test]
+    fn installed_instruments_play_the_notes_they_are_sent() {
+        let _plugin_serial = crate::audio::plugins::test_util::plugin_test_lock();
+        let mut bundles = Bundles::default();
+        for plugin in installed().iter().filter(|p| p.instrument) {
+            let mut instance = open(&mut bundles, plugin);
+            let layout = instance.port_layout();
+            let node = instance
+                .activate(
+                    SAMPLE_RATE,
+                    FRAMES,
+                    Arc::new(ParamRing::new()),
+                    alive_flag(),
+                )
+                .unwrap_or_else(|e| panic!("{}: {e}", plugin.name));
+            let mut node = crate::audio::plugins::host_api::HostedNode::Clap(node);
+            let played = crate::audio::plugins::test_util::play_note(&mut node);
+            println!("{} midi_in {}: {played:?}", plugin.name, layout.midi_in);
+            assert!(played.after <= played.held.max(1e-3), "{}", plugin.name);
         }
     }
 

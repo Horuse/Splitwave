@@ -15,7 +15,7 @@ use std::sync::Arc;
 use super::host_api::{PluginParamInfo, PortBus, PortLayout};
 use super::vst3_backend::{parse_cid, Vst3Module};
 use super::vst3_com::{host_context, ComponentHandler, EditListener, MemoryStream};
-use super::vst3_node::{supports_f32, Vst3Node};
+use super::vst3_node::{supports_f32, ControllerMap, Vst3Node};
 use super::ParamRing;
 
 /// A plugin's two halves. VST3 splits processing from parameter handling so a
@@ -359,7 +359,7 @@ impl Vst3Instance {
         use vst3::Steinberg::Vst::{
             BusDirections_::{kInput, kOutput},
             IAudioProcessor, IAudioProcessorTrait,
-            MediaTypes_::kAudio,
+            MediaTypes_::{kAudio, kEvent},
             ProcessModes_::kRealtime,
             ProcessSetup,
             SymbolicSampleSizes_::kSample32,
@@ -430,6 +430,12 @@ impl Vst3Instance {
                 );
             }
 
+            let takes_notes = self.takes_notes();
+            if takes_notes {
+                self.component
+                    .activateBus(kEvent as i32, kInput as i32, 0, 1);
+            }
+
             let mut setup = ProcessSetup {
                 processMode: kRealtime as i32,
                 symbolicSampleSize: kSample32 as i32,
@@ -461,6 +467,7 @@ impl Vst3Instance {
                 max_frames,
                 params,
                 alive,
+                takes_notes.then(|| self.controller_map()),
             ))
         }
     }
@@ -530,7 +537,36 @@ impl Vst3Instance {
         PortLayout {
             inputs: read(kInput as i32),
             outputs: read(kOutput as i32),
+            midi_in: self.takes_notes(),
         }
+    }
+
+    fn takes_notes(&self) -> bool {
+        use vst3::Steinberg::Vst::{BusDirections_::kInput, MediaTypes_::kEvent};
+
+        // SAFETY: a plain query on a live component.
+        unsafe { self.component.getBusCount(kEvent as i32, kInput as i32) > 0 }
+    }
+
+    /// Which parameter each MIDI controller moves. VST3 has no CC, pitch bend or
+    /// pressure events: the plugin names a parameter for each instead.
+    fn controller_map(&self) -> ControllerMap {
+        use vst3::Steinberg::Vst::{IMidiMapping, IMidiMappingTrait};
+
+        let mapping = self.controller.cast::<IMidiMapping>();
+        ControllerMap::new(|channel, controller| {
+            let mut id = 0;
+            // SAFETY: `id` outlives the call, which only writes it.
+            let mapped = ok(unsafe {
+                mapping.as_ref()?.getMidiControllerAssignment(
+                    0,
+                    channel as i16,
+                    controller as i16,
+                    &mut id,
+                )
+            });
+            mapped.then_some(id)
+        })
     }
 
     /// Channels per bus, read back after the arrangement is set.
@@ -915,6 +951,38 @@ mod tests {
                 }
                 Err(e) => println!("SKIPPED: {} would not activate ({e})", plugin.name),
             }
+        }
+    }
+
+    /// An installed instrument may need samples nobody loaded, so silence is
+    /// reported; a note that never ends is a failure.
+    #[test]
+    fn installed_instruments_play_the_notes_they_are_sent() {
+        let _plugin_serial = crate::audio::plugins::test_util::plugin_test_lock();
+        for plugin in Vst3Backend.scan().iter().filter(|p| p.instrument) {
+            let module = Vst3Module::open(std::path::Path::new(&plugin.path)).unwrap();
+            let Ok(instance) = Vst3Instance::new(module, &plugin.plugin_id) else {
+                continue;
+            };
+            let layout = instance.port_layout();
+            let node = match instance.activate(
+                48_000,
+                512,
+                None,
+                &vec![false; layout.sidechains().len()],
+                Arc::new(ParamRing::new()),
+                Arc::new(AtomicBool::new(true)),
+            ) {
+                Ok(node) => node,
+                Err(e) => {
+                    println!("SKIPPED: {} would not activate ({e})", plugin.name);
+                    continue;
+                }
+            };
+            let mut node = crate::audio::plugins::host_api::HostedNode::Vst3(node);
+            let played = crate::audio::plugins::test_util::play_note(&mut node);
+            println!("{} midi_in {}: {played:?}", plugin.name, layout.midi_in);
+            assert!(played.after <= played.held.max(1e-3), "{}", plugin.name);
         }
     }
 

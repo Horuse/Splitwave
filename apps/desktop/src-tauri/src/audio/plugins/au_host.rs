@@ -25,7 +25,7 @@ use objc2_audio_toolbox::{
     AudioUnitGetParameter, AudioUnitGetProperty, AudioUnitGetPropertyInfo, AudioUnitInitialize,
     AudioUnitParameter, AudioUnitParameterInfo, AudioUnitParameterOptions, AudioUnitParameterUnit,
     AudioUnitRender, AudioUnitRenderActionFlags, AudioUnitSetParameter, AudioUnitSetProperty,
-    AudioUnitUninitialize,
+    AudioUnitUninitialize, MusicDeviceMIDIEvent,
 };
 use objc2_core_audio_types::{
     kAudioFormatFlagIsFloat, kAudioFormatFlagIsNonInterleaved, kAudioFormatFlagIsPacked,
@@ -35,8 +35,9 @@ use objc2_core_audio_types::{
 use objc2_core_foundation::CFRetained;
 
 use crate::audio::effects::Effect;
+use crate::audio::midi::MidiReader;
 
-use super::au_backend::{find_component, parse_component_url};
+use super::au_backend::{find_component, parse_component_url, takes_midi};
 use super::host_api::{
     alive_flag, ActivateRequest, AliveFlag, EditorSize, Graveyard, HostedNode, PluginHost,
     PluginParamInfo, PluginStatus, PortBus, PortLayout, Unsupported,
@@ -203,6 +204,8 @@ pub struct AuNode {
     // UI parameter writes, applied at the top of each block.
     params: Arc<ParamRing>,
     param_cursor: usize,
+    takes_midi: bool,
+    midi: Option<MidiReader>,
 }
 
 impl Drop for AuNode {
@@ -351,6 +354,8 @@ fn activate(
         latency: 0,
         param_cursor: params.reader(),
         params,
+        takes_midi: takes_midi(desc.componentType),
+        midi: None,
     };
 
     let configured = configure(&mut node, sample_rate, max_frames);
@@ -469,6 +474,7 @@ pub fn probe_layout(url: &str) -> Result<PortLayout, String> {
     Ok(PortLayout {
         inputs: read(kAudioUnitScope_Input),
         outputs: read(kAudioUnitScope_Output),
+        midi_in: takes_midi(desc.componentType),
     })
 }
 
@@ -1179,6 +1185,23 @@ impl Effect for AuNode {
             applied += 1;
         }
 
+        if let Some(midi) = &mut self.midi {
+            for event in midi.block(frames) {
+                let [status, a, b] = event.bytes;
+                // SAFETY: the unit is live; scheduling from the render thread
+                // ahead of the render it belongs to is what the call is for.
+                unsafe {
+                    MusicDeviceMIDIEvent(
+                        self.instance.unit,
+                        status as u32,
+                        a as u32,
+                        b as u32,
+                        event.offset,
+                    )
+                };
+            }
+        }
+
         for (c, channel) in self.input.channels.iter_mut().enumerate() {
             for i in 0..frames {
                 channel[i] = samples[i * stride + c];
@@ -1251,6 +1274,10 @@ impl AuNode {
         self.out_ch
     }
 
+    pub fn listen_midi(&mut self, reader: MidiReader) {
+        self.midi = self.takes_midi.then_some(reader);
+    }
+
     pub fn aux_buses(&self) -> &[usize] {
         &self.aux
     }
@@ -1310,6 +1337,34 @@ mod tests {
             node.process(&mut wide, FRAMES);
             assert!(wide.iter().all(|s| s.is_finite()));
         }
+    }
+
+    /// Apple's General MIDI synth ships with every macOS and needs no samples of
+    /// its own, so a note must be heard while it is held and end when let go.
+    #[test]
+    fn an_instrument_unit_plays_the_notes_it_is_sent() {
+        let _plugin_serial = crate::audio::plugins::test_util::plugin_test_lock();
+        let url = "au://aumu/dls /appl";
+        let layout = probe_layout(url).expect("probes");
+        assert!(layout.midi_in);
+        assert_eq!((layout.main_in(), layout.main_out()), (0, 2));
+        let node = activate(
+            "dls",
+            url,
+            48_000,
+            512,
+            layout.main_in(),
+            layout.main_out(),
+            None,
+            false,
+            Arc::new(ParamRing::new()),
+        )
+        .expect("activates");
+        let played = crate::audio::plugins::test_util::play_note(&mut HostedNode::Au(node));
+        println!("{played:?}");
+        assert!(played.before < 1e-4, "{played:?}");
+        assert!(played.held > 0.01, "{played:?}");
+        assert!(played.after < 1e-3, "{played:?}");
     }
 
     /// Apple's N-band EQ ships with every macOS and is flat by default, so a

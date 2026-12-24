@@ -120,6 +120,11 @@ impl Rig {
         }
     }
 
+    /// A message from a MIDI device, as its driver delivers one.
+    pub fn send_midi(&self, device: &str, bytes: [u8; 3]) {
+        crate::audio::midi::router::send(device, bytes);
+    }
+
     pub fn seek_file(&self, node_id: &str, frame: i64) {
         if let Some(p) = &self.pipeline {
             p.seek_audio_file(node_id, frame);

@@ -2203,11 +2203,16 @@ pub(super) fn build_output_graph(
             // in, and any `chK` output tap drawn off this effect.
             // A chK source handle carries exactly its tapped channel (mono), so
             // the edge width is the tap buffer's, not the source node's full width.
+            // An instrument takes no audio: nothing but its own output widens it.
+            let instrument = matches!(
+                &effect.spec,
+                EffectSpec::Plugin { layout: Some(l), .. } if l.main_in() == 0 && l.main_out() > 0
+            );
             let upstream_w = main_upstream
                 .iter()
                 .map(|(i, sh, _)| edge_channels(&nodes, &node_channels, *i, sh, block_frames))
                 .max()
-                .unwrap_or(2);
+                .unwrap_or(if instrument { 0 } else { 2 });
             let target_w = main_upstream
                 .iter()
                 .filter_map(|(_, _, t)| t.channel_span())

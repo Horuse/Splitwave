@@ -1155,6 +1155,10 @@ pub fn instantiate_effect(
                         params: ring.clone(),
                     },
                 )
+                .map(|mut node| {
+                    node.listen_midi(crate::audio::midi::router::queue(node_id), sample_rate);
+                    node
+                })
             };
             // The first copy is the editor target and owns the control; the rest
             // run the same plugin from the same settings, at the width the first
@@ -1877,6 +1881,7 @@ mod tests {
         PortLayout {
             inputs: main(),
             outputs: main(),
+            midi_in: false,
         }
     }
 

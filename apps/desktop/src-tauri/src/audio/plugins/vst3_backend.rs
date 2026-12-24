@@ -418,7 +418,7 @@ impl Vst3Module {
             .expect("set in load, cleared in drop")
     }
 
-    /// Every audio effect class the factory advertises.
+    /// Every effect and instrument class the factory advertises.
     pub fn descriptors(&self) -> Vec<PluginDescriptor> {
         self.0.descriptors()
     }
@@ -485,10 +485,11 @@ impl Module {
                 let extended = factory2.as_ref().is_some_and(|f| {
                     f.getClassInfo2(index, &mut info2) == vst3::Steinberg::kResultOk
                 });
-                // Splitwave routes audio and sends no notes, so an instrument
-                // would sit silent in the graph. Mirrors the AU scan, which
-                // takes only `aufx` and `aumf`.
-                if !extended || !c_str(&info2.subCategories).split('|').any(|c| c == "Fx") {
+                // Mirrors the CLAP scan's features and the AU scan's types.
+                let categories = c_str(&info2.subCategories);
+                let has = |name: &str| categories.split('|').any(|c| c == name);
+                let instrument = has("Instrument");
+                if !extended || !(instrument || has("Fx")) {
                     continue;
                 }
 
@@ -504,6 +505,7 @@ impl Module {
                         _ => factory_vendor.clone(),
                     },
                     version: c_str(&info2.version),
+                    instrument,
                 });
             }
         }

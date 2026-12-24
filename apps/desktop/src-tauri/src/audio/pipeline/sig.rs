@@ -182,11 +182,17 @@ pub(super) fn structural_effect(spec: &EffectSpec) -> EffectSpec {
             bypassed,
             state,
             param_values,
+            layout,
             ..
         } => {
             *bypassed = false;
             *state = None;
             param_values.clear();
+            // Learned later for nodes saved before it was stored; the plugin
+            // itself knows whether it takes notes.
+            if let Some(layout) = layout {
+                layout.midi_in = false;
+            }
         }
         // No live params (or all fields structural): compared as-is.
         E::LevelMeter(_) | E::LufsMeter(_) | E::Waveform(_) | E::Spectrum(_) => {}

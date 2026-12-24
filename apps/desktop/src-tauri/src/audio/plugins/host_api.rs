@@ -20,6 +20,7 @@ use super::{ParamRing, PluginFormat, PluginNode};
 use crate::audio::effects::offload::{BlockProcessor, Offload};
 use crate::audio::effects::Effect;
 use crate::audio::graph::MAX_BUFFER_FRAMES;
+use crate::audio::midi::{MidiQueue, MidiReader};
 
 /// Emitted with the node id when a plugin editor window is closed via its
 /// titlebar, so the frontend node can reset its open/close button.
@@ -63,6 +64,9 @@ pub struct PortBus {
 pub struct PortLayout {
     pub inputs: Vec<PortBus>,
     pub outputs: Vec<PortBus>,
+    /// Whether the plugin takes notes, which gives the node its MIDI socket.
+    #[serde(default)]
+    pub midi_in: bool,
 }
 
 impl PortLayout {
@@ -174,6 +178,17 @@ impl HostedNode {
 }
 
 impl HostedNode {
+    /// Plays what arrives in `queue`. A plugin that takes no notes ignores it.
+    pub fn listen_midi(&mut self, queue: Arc<MidiQueue>, sample_rate: u32) {
+        let reader = MidiReader::new(queue, sample_rate);
+        match self {
+            HostedNode::Clap(n) => n.listen_midi(reader),
+            #[cfg(target_os = "macos")]
+            HostedNode::Au(n) => n.listen_midi(reader),
+            HostedNode::Vst3(n) => n.listen_midi(reader),
+        }
+    }
+
     /// Channels of each extra input (sidechain), in port order. They follow the
     /// main channels in every block `process` is given.
     pub fn aux_buses(&self) -> Vec<usize> {

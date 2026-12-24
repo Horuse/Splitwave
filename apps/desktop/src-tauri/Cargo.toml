@@ -101,6 +101,11 @@ opt-level = 3
 proptest = "1"
 tauri = { version = "2", features = ["test"] }
 
+# Plugins load on the main thread, which the standard harness keeps to itself.
+[[test]]
+name = "instruments"
+harness = false
+
 [dependencies]
 tauri = { version = "2", features = ["unstable", "tray-icon", "macos-private-api"] }
 tauri-plugin-opener = "2"
@@ -146,7 +151,7 @@ ndarray = "0.15"
 # CLAP plugin hosting. clack is git-only and pre-1.0; pin an exact rev because
 # it has no semver releases and warns of breaking API changes.
 clack-host = { git = "https://github.com/prokopyl/clack.git", rev = "f874e858ad576c601367b3038af5088a4e671744" }
-clack-extensions = { git = "https://github.com/prokopyl/clack.git", rev = "f874e858ad576c601367b3038af5088a4e671744", features = ["clack-host", "audio-ports", "gui", "timer", "state", "params", "latency", "raw-window-handle_06"] }
+clack-extensions = { git = "https://github.com/prokopyl/clack.git", rev = "f874e858ad576c601367b3038af5088a4e671744", features = ["clack-host", "audio-ports", "note-ports", "gui", "timer", "state", "params", "latency", "raw-window-handle_06"] }
 raw-window-handle = "0.6"
 vst3 = "0.3"
 midir = "0.11.1"

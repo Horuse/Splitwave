@@ -10,6 +10,7 @@ use serde::Deserialize;
 pub enum Port {
     Audio(AudioPort),
     Control(String),
+    Midi(String),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -71,6 +72,7 @@ impl FromStr for Port {
         match s.split_once(':') {
             Some(("audio", port)) => port.parse().map(Port::Audio),
             Some(("control", name)) if !name.is_empty() => Ok(Port::Control(name.to_string())),
+            Some(("midi", name)) if !name.is_empty() => Ok(Port::Midi(name.to_string())),
             _ => Err(format!("unknown handle {s:?}")),
         }
     }
@@ -139,7 +141,7 @@ mod tests {
     fn audio(s: &str) -> AudioPort {
         match s.parse::<Port>().expect(s) {
             Port::Audio(p) => p,
-            Port::Control(_) => panic!("{s} is not audio"),
+            _ => panic!("{s} is not audio"),
         }
     }
 
@@ -187,6 +189,11 @@ mod tests {
     }
 
     #[test]
+    fn parses_midi_ports() {
+        assert_eq!("midi:in".parse::<Port>(), Ok(Port::Midi("in".into())));
+    }
+
+    #[test]
     fn rejects_malformed_handles() {
         for s in [
             "ch1",
@@ -202,6 +209,7 @@ mod tests {
             "audio:branch1",
             "audio:branch1:branch2:ch1",
             "control:",
+            "midi:",
             "video:main",
         ] {
             assert!(s.parse::<Port>().is_err(), "{s} should be rejected");

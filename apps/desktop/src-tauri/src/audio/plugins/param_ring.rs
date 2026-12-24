@@ -20,7 +20,7 @@ use std::sync::atomic::{fence, AtomicU32, AtomicU64, AtomicUsize, Ordering};
 use std::sync::Mutex;
 
 /// Power of two so index wrap is a mask.
-const CAPACITY: usize = 512;
+pub const CAPACITY: usize = 512;
 
 /// Upper bound on parameter changes one block may carry into a plugin. The UI
 /// knob rate is far below this; every format allocates its per-block storage at

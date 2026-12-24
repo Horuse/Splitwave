@@ -40,9 +40,16 @@ fn fourcc_from_str(s: &str) -> Option<u32> {
         .flatten()
 }
 
-/// Effects only. An instrument (`aumu`) is driven by MIDI and has no audio
-/// input, so it cannot sit in a signal chain the way a graph node must.
-const SCANNED_TYPES: [u32; 2] = [fourcc(b"aufx"), fourcc(b"aumf")];
+const EFFECT: u32 = fourcc(b"aufx");
+/// An effect that also takes MIDI.
+const MUSIC_EFFECT: u32 = fourcc(b"aumf");
+const INSTRUMENT: u32 = fourcc(b"aumu");
+const SCANNED_TYPES: [u32; 3] = [EFFECT, MUSIC_EFFECT, INSTRUMENT];
+
+/// Whether units of this component type take `MusicDeviceMIDIEvent`.
+pub(super) fn takes_midi(component_type: u32) -> bool {
+    matches!(component_type, MUSIC_EFFECT | INSTRUMENT)
+}
 
 /// Identifies an AU by its component triple rather than a file path, and marks
 /// it as an AU so activation can pick the backend without a second field in the
@@ -174,6 +181,7 @@ fn describe(comp: AudioComponent) -> Option<PluginDescriptor> {
         name,
         vendor,
         version,
+        instrument: desc.componentType == INSTRUMENT,
     })
 }
 

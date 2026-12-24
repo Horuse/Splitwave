@@ -415,6 +415,7 @@ pub fn run() {
             commands::debug_unexpected_exit,
             commands::debug_hang,
             commands::list_input_devices,
+            commands::list_midi_devices,
             commands::list_output_devices,
             commands::play_cue,
             commands::list_audio_applications,

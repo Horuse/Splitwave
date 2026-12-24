@@ -28,6 +28,7 @@ use crate::audio::graph::{
     branch_gate_id, InputSpec, OutputSpec, RecordingFormat, ValidGraph, MAX_SWITCH_OUTPUTS,
 };
 use crate::audio::input_bridge::{broadcast_channel, BroadcastTx, CaptureStats, WriteClock};
+use crate::audio::midi::router;
 use crate::error::{AppError, AppResult};
 
 mod asrc;
@@ -246,6 +247,9 @@ impl ActivePipeline {
 
     /// Diff `graph` against the running pipeline; only touch what changed.
     pub fn reconcile(&mut self, graph: &ValidGraph, host: Host) -> AppResult<()> {
+        // First: a cable moved between a keyboard and a plugin changes nothing
+        // the check below looks at.
+        router::set_routes(graph.midi.clone());
         // Param-only resend: nothing structural changed, so leave every worker
         // (and the meter thread) running untouched.
         if self.is_structurally_current(graph) {
@@ -591,6 +595,7 @@ impl ActivePipeline {
                 }
             }
         }
+        router::set_routes(Vec::new());
         self.tear_down_outputs();
         self.stale_bridges.clear();
         self.speaker_bursts.clear();
@@ -1871,6 +1876,7 @@ mod tests {
             effects: Vec::new(),
             edges: Vec::new(),
             control: Default::default(),
+            midi: Vec::new(),
             control_revision: None,
             sample_rate: 48_000,
             buffer_frames: 256,

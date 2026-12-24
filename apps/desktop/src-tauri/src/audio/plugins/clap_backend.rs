@@ -7,6 +7,7 @@ use super::{PluginBackend, PluginDescriptor, PluginFormat};
 /// `CLAP_PLUGIN_FEATURE_AUDIO_EFFECT`: the plugin processes audio it is given,
 /// as opposed to generating it from notes.
 const AUDIO_EFFECT: &std::ffi::CStr = c"audio-effect";
+const INSTRUMENT: &std::ffi::CStr = c"instrument";
 
 pub struct ClapBackend;
 
@@ -81,10 +82,10 @@ impl PluginBackend for ClapBackend {
                 .and_then(|c| c.to_str().ok())
                 .unwrap_or("")
                 .to_string();
-            // Splitwave routes audio and sends no notes, so an instrument would
-            // sit silent in the graph. Mirrors the VST3 scan's `Fx` filter and
-            // the AU scan, which takes only `aufx` and `aumf`.
-            if !desc.features().any(|f| f == AUDIO_EFFECT) {
+            // Note effects and analyzers have no place in the graph. Mirrors the
+            // VST3 scan's category filter and the AU scan's component types.
+            let instrument = desc.features().any(|f| f == INSTRUMENT);
+            if !instrument && !desc.features().any(|f| f == AUDIO_EFFECT) {
                 continue;
             }
             out.push(PluginDescriptor {
@@ -95,6 +96,7 @@ impl PluginBackend for ClapBackend {
                 name,
                 vendor,
                 version,
+                instrument,
             });
         }
         Ok(out)

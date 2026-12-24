@@ -4,4 +4,8 @@ import type { PortBus } from "./PortBus";
 /**
  * The audio buses a plugin declares, in the plugin's own order.
  */
-export type PortLayout = { inputs: Array<PortBus>, outputs: Array<PortBus>, };
+export type PortLayout = { inputs: Array<PortBus>, outputs: Array<PortBus>, 
+/**
+ * Whether the plugin takes notes, which gives the node its MIDI socket.
+ */
+midiIn: boolean, };

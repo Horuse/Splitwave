@@ -1,9 +1,11 @@
-//! MIDI input for the control layer. One thread watches the system's MIDI
-//! inputs, keeps a connection open to each, and forwards note and CC messages
-//! to the control layer, where Key Input nodes match them, and to the webview,
-//! which learns bindings from them. Audio never runs here.
+//! The system's MIDI inputs. One thread watches them and keeps a connection
+//! open to each. Every channel message goes to the router, which plays it on
+//! plugins; notes and CCs also go to the control layer, where Key Input nodes
+//! match them, and to the webview, which learns bindings from them. Audio never
+//! runs here.
 
 use std::collections::HashMap;
+use std::sync::Mutex;
 use std::time::Duration;
 
 use midir::{Ignore, MidiInput, MidiInputConnection};
@@ -14,11 +16,19 @@ use ts_rs::TS;
 
 use crate::audio::control::eval::Event;
 use crate::audio::control::runtime::post;
+use crate::audio::midi::{channel_message, router};
 
 const MIDI_EVENT: &str = "midi://message";
 const CLIENT_NAME: &str = "Splitwave";
 /// Devices plugged in later are picked up on the next scan.
 const SCAN_INTERVAL: Duration = Duration::from_secs(2);
+
+/// Names of the inputs found by the last scan, in the system's order.
+static DEVICES: Mutex<Vec<String>> = Mutex::new(Vec::new());
+
+pub fn devices() -> Vec<String> {
+    DEVICES.lock().unwrap_or_else(|e| e.into_inner()).clone()
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
@@ -84,10 +94,13 @@ fn watch(app: AppHandle) {
                 open.retain(|name, _| {
                     let present = names.iter().any(|(n, _)| n == name);
                     if !present {
+                        router::device_lost(name);
                         post(Event::MidiLost(name.clone()));
                     }
                     present
                 });
+                *DEVICES.lock().unwrap_or_else(|e| e.into_inner()) =
+                    names.iter().map(|(n, _)| n.clone()).collect();
                 for (name, port) in names {
                     if open.contains_key(&name) {
                         continue;
@@ -118,6 +131,9 @@ fn connect(
             port,
             name,
             move |_, bytes, _| {
+                if let Some(message) = channel_message(bytes) {
+                    router::send(&device, message);
+                }
                 if let Some(msg) = parse(&device, bytes) {
                     post(Event::Midi(msg.clone()));
                     let _ = app.emit(MIDI_EVENT, msg);

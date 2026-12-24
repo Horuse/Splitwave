@@ -316,6 +316,11 @@ pub async fn list_input_devices() -> AppResult<Vec<DeviceInfo>> {
 }
 
 #[tauri::command]
+pub fn list_midi_devices() -> Vec<String> {
+    crate::midi::devices()
+}
+
+#[tauri::command]
 pub async fn list_output_devices() -> AppResult<Vec<DeviceInfo>> {
     let devices = off_main(device::list_outputs).await??;
     info!(count = devices.len(), "output devices listed");

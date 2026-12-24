@@ -6,35 +6,48 @@
 
 #![allow(non_snake_case)]
 
-use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicUsize, Ordering};
+use std::cell::UnsafeCell;
+use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU32, AtomicU64, AtomicUsize, Ordering};
 use std::sync::Arc;
 
 use vst3::Steinberg::Vst::{
-    AudioBusBuffers, AudioBusBuffers__type0, IAudioProcessor, IAudioProcessorTrait,
-    IParamValueQueue, IParamValueQueueTrait, IParameterChanges, IParameterChangesTrait, ParamID,
-    ParamValue, ProcessData, ProcessModes_, SymbolicSampleSizes_,
+    AudioBusBuffers, AudioBusBuffers__type0, ControllerNumbers_, Event, Event_, Event__type0,
+    IAudioProcessor, IAudioProcessorTrait, IEventList, IEventListTrait, IParamValueQueue,
+    IParamValueQueueTrait, IParameterChanges, IParameterChangesTrait, NoteOffEvent, NoteOnEvent,
+    ParamID, ParamValue, PolyPressureEvent, ProcessData, ProcessModes_, SymbolicSampleSizes_,
 };
 use vst3::Steinberg::{int32, kResultOk, kResultTrue, tresult};
 use vst3::{Class, ComPtr, ComWrapper};
 
 use crate::audio::effects::Effect;
+use crate::audio::midi::{
+    BlockEvent, MidiBytes, MidiReader, CHANNEL_PRESSURE, CONTROL_CHANGE, MAX_MIDI_PER_BLOCK,
+    NOTE_OFF, NOTE_ON, PITCH_BEND, POLY_PRESSURE,
+};
 use crate::audio::plugins::param_ring::MAX_PARAM_CHANGES_PER_BLOCK;
 use crate::audio::plugins::ParamRing;
 
-/// One parameter's changes within a block. The host writes at most one point
-/// per block, so the storage is a single value rather than a list.
+/// Points one parameter can take within a block. A wheel swept faster than this
+/// lands on its latest value.
+const MAX_POINTS: usize = 16;
+
+/// One parameter's changes within a block. A write from the UI lands on the
+/// first frame; a MIDI controller lands where it was moved.
 #[derive(Default)]
 pub struct ParamQueue {
     id: AtomicU32,
-    value: AtomicU64,
-    live: AtomicBool,
+    values: [AtomicU64; MAX_POINTS],
+    offsets: [AtomicI32; MAX_POINTS],
+    points: AtomicUsize,
 }
 
 impl ParamQueue {
-    fn set(&self, id: ParamID, value: ParamValue) {
-        self.id.store(id, Ordering::Relaxed);
-        self.value.store(value.to_bits(), Ordering::Relaxed);
-        self.live.store(true, Ordering::Relaxed);
+    fn add(&self, offset: int32, value: ParamValue) {
+        let n = self.points.load(Ordering::Relaxed);
+        let at = n.min(MAX_POINTS - 1);
+        self.values[at].store(value.to_bits(), Ordering::Relaxed);
+        self.offsets[at].store(offset, Ordering::Relaxed);
+        self.points.store(at + 1, Ordering::Relaxed);
     }
 }
 
@@ -48,7 +61,7 @@ impl IParamValueQueueTrait for ParamQueue {
     }
 
     unsafe fn getPointCount(&self) -> int32 {
-        self.live.load(Ordering::Relaxed) as int32
+        self.points.load(Ordering::Relaxed) as int32
     }
 
     unsafe fn getPoint(
@@ -57,12 +70,12 @@ impl IParamValueQueueTrait for ParamQueue {
         sampleOffset: *mut int32,
         value: *mut ParamValue,
     ) -> tresult {
-        if index != 0 || !self.live.load(Ordering::Relaxed) {
+        if index < 0 || index as usize >= self.points.load(Ordering::Relaxed) {
             return vst3::Steinberg::kInvalidArgument;
         }
-        // Block-rate automation: the change lands on the first frame.
-        *sampleOffset = 0;
-        *value = f64::from_bits(self.value.load(Ordering::Relaxed));
+        let at = index as usize;
+        *sampleOffset = self.offsets[at].load(Ordering::Relaxed);
+        *value = f64::from_bits(self.values[at].load(Ordering::Relaxed));
         kResultOk
     }
 
@@ -97,19 +110,27 @@ impl ParamChanges {
 
     fn clear(&self) {
         for queue in &self.queues {
-            queue.live.store(false, Ordering::Relaxed);
+            queue.points.store(0, Ordering::Relaxed);
         }
         self.used.store(0, Ordering::Relaxed);
     }
 
     /// Returns false once the block's queues are spent; the ring keeps the
     /// unread writes for the next block.
-    fn push(&self, id: ParamID, value: ParamValue) -> bool {
+    fn push(&self, id: ParamID, offset: int32, value: ParamValue) -> bool {
         let n = self.used.load(Ordering::Relaxed);
+        let known = self.queues[..n]
+            .iter()
+            .find(|q| q.id.load(Ordering::Relaxed) == id);
+        if let Some(queue) = known {
+            queue.add(offset, value);
+            return true;
+        }
         let Some(queue) = self.queues.get(n) else {
             return false;
         };
-        queue.set(id, value);
+        queue.id.store(id, Ordering::Relaxed);
+        queue.add(offset, value);
         self.used.store(n + 1, Ordering::Relaxed);
         true
     }
@@ -142,6 +163,139 @@ impl IParameterChangesTrait for ParamChanges {
     ) -> *mut IParamValueQueue {
         std::ptr::null_mut()
     }
+}
+
+/// The notes of one block. Written before `process` and only read during it,
+/// both on the audio thread.
+pub struct NoteList {
+    events: UnsafeCell<Vec<Event>>,
+}
+
+// SAFETY: one thread at a time touches it, see above.
+unsafe impl Sync for NoteList {}
+
+impl NoteList {
+    fn new() -> Self {
+        Self {
+            events: UnsafeCell::new(Vec::with_capacity(MAX_MIDI_PER_BLOCK)),
+        }
+    }
+
+    /// SAFETY: only outside `process`, on the thread that calls it.
+    #[allow(clippy::mut_from_ref)]
+    unsafe fn events(&self) -> &mut Vec<Event> {
+        &mut *self.events.get()
+    }
+}
+
+impl Class for NoteList {
+    type Interfaces = (IEventList,);
+}
+
+impl IEventListTrait for NoteList {
+    unsafe fn getEventCount(&self) -> int32 {
+        (*self.events.get()).len() as int32
+    }
+
+    unsafe fn getEvent(&self, index: int32, e: *mut Event) -> tresult {
+        let events = &*self.events.get();
+        match usize::try_from(index).ok().and_then(|i| events.get(i)) {
+            Some(event) => {
+                *e = *event;
+                kResultOk
+            }
+            None => vst3::Steinberg::kInvalidArgument,
+        }
+    }
+
+    unsafe fn addEvent(&self, _e: *mut Event) -> tresult {
+        vst3::Steinberg::kNotImplemented
+    }
+}
+
+/// CCs 0..=127, then channel pressure and pitch bend, as VST3 numbers them.
+const CONTROLLERS: usize = ControllerNumbers_::kCountCtrlNumber as usize;
+
+/// The parameter behind each MIDI controller of each channel, read once: the
+/// plugin may only be asked on the main thread.
+pub struct ControllerMap(Box<[Option<ParamID>]>);
+
+impl ControllerMap {
+    pub fn new(assigned: impl Fn(usize, usize) -> Option<ParamID>) -> Self {
+        Self(
+            (0..16 * CONTROLLERS)
+                .map(|i| assigned(i / CONTROLLERS, i % CONTROLLERS))
+                .collect(),
+        )
+    }
+
+    /// The parameter a message moves and where to, if it moves one.
+    fn change(&self, [status, a, b]: MidiBytes) -> Option<(ParamID, ParamValue)> {
+        let (controller, value) = match status & 0xF0 {
+            CONTROL_CHANGE => ((a & 0x7F) as usize, b as f64 / 127.0),
+            CHANNEL_PRESSURE => (ControllerNumbers_::kAfterTouch as usize, a as f64 / 127.0),
+            PITCH_BEND => (
+                ControllerNumbers_::kPitchBend as usize,
+                (((b as u16) << 7) | a as u16) as f64 / 16383.0,
+            ),
+            _ => return None,
+        };
+        let id = self.0[(status & 0x0F) as usize * CONTROLLERS + controller]?;
+        Some((id, value))
+    }
+}
+
+fn note_event(event: &BlockEvent) -> Option<Event> {
+    let [status, key, value] = event.bytes;
+    let (channel, pitch) = ((status & 0x0F) as i16, key as i16);
+    let level = value as f32 / 127.0;
+    let (kind, data) = match status & 0xF0 {
+        NOTE_ON if value > 0 => (
+            Event_::EventTypes_::kNoteOnEvent,
+            Event__type0 {
+                noteOn: NoteOnEvent {
+                    channel,
+                    pitch,
+                    tuning: 0.0,
+                    velocity: level,
+                    length: 0,
+                    noteId: -1,
+                },
+            },
+        ),
+        NOTE_ON | NOTE_OFF => (
+            Event_::EventTypes_::kNoteOffEvent,
+            Event__type0 {
+                noteOff: NoteOffEvent {
+                    channel,
+                    pitch,
+                    velocity: level,
+                    noteId: -1,
+                    tuning: 0.0,
+                },
+            },
+        ),
+        POLY_PRESSURE => (
+            Event_::EventTypes_::kPolyPressureEvent,
+            Event__type0 {
+                polyPressure: PolyPressureEvent {
+                    channel,
+                    pitch,
+                    pressure: level,
+                    noteId: -1,
+                },
+            },
+        ),
+        _ => return None,
+    };
+    Some(Event {
+        busIndex: 0,
+        sampleOffset: event.offset as int32,
+        ppqPosition: 0.0,
+        flags: Event_::EventFlags_::kIsLive as u16,
+        r#type: kind as u16,
+        __field0: data,
+    })
 }
 
 /// Channel buffers for one bus, plus the pointer array the plugin is handed.
@@ -187,6 +341,10 @@ pub struct Vst3Node {
     aux_total: usize,
     latency: usize,
     alive: Arc<AtomicBool>,
+    notes: ComWrapper<NoteList>,
+    /// `None` for a plugin without a note input.
+    controllers: Option<ControllerMap>,
+    midi: Option<MidiReader>,
 }
 
 // SAFETY: the processor and component interfaces are declared thread-safe by
@@ -211,6 +369,7 @@ impl Vst3Node {
         max_frames: usize,
         params: Arc<ParamRing>,
         alive: Arc<AtomicBool>,
+        controllers: Option<ControllerMap>,
     ) -> Self {
         let mut inputs: Vec<Bus> = input_channels
             .iter()
@@ -260,6 +419,9 @@ impl Vst3Node {
             aux_total,
             latency,
             alive,
+            notes: ComWrapper::new(NoteList::new()),
+            controllers,
+            midi: None,
         }
     }
 }
@@ -288,8 +450,21 @@ impl Effect for Vst3Node {
             let Some((id, value)) = self.params.read(&mut self.param_cursor) else {
                 break;
             };
-            if !self.changes.push(id, value) {
+            if !self.changes.push(id, 0, value) {
                 break;
+            }
+        }
+
+        // SAFETY: this is the thread that runs `process`, and it is not in it.
+        let notes = unsafe { self.notes.events() };
+        notes.clear();
+        if let (Some(controllers), Some(midi)) = (&self.controllers, &mut self.midi) {
+            for event in midi.block(frames) {
+                if let Some(note) = note_event(event) {
+                    notes.push(note);
+                } else if let Some((id, value)) = controllers.change(event.bytes) {
+                    self.changes.push(id, event.offset as int32, value);
+                }
             }
         }
 
@@ -324,7 +499,7 @@ impl Effect for Vst3Node {
             outputs: self.output_buses.as_mut_ptr(),
             inputParameterChanges: self.changes_ptr,
             outputParameterChanges: std::ptr::null_mut(),
-            inputEvents: std::ptr::null_mut(),
+            inputEvents: self.notes_ptr(),
             outputEvents: std::ptr::null_mut(),
             // No transport to report: Splitwave is a router, not a sequencer.
             processContext: std::ptr::null_mut(),
@@ -359,6 +534,18 @@ impl Vst3Node {
         self.out_ch
     }
 
+    pub fn listen_midi(&mut self, reader: MidiReader) {
+        self.midi = self.controllers.is_some().then_some(reader);
+    }
+
+    /// Null for a plugin without a note input, as it always was.
+    fn notes_ptr(&self) -> *mut IEventList {
+        self.controllers
+            .as_ref()
+            .and_then(|_| self.notes.as_com_ref::<IEventList>())
+            .map_or(std::ptr::null_mut(), |r| r.as_ptr())
+    }
+
     pub fn aux_buses(&self) -> &[usize] {
         &self.aux
     }
@@ -378,8 +565,8 @@ mod tests {
         unsafe {
             assert_eq!(c.getParameterCount(), 0);
 
-            changes.push(7, 0.25);
-            changes.push(9, 0.5);
+            changes.push(7, 0, 0.25);
+            changes.push(9, 0, 0.5);
             assert_eq!(c.getParameterCount(), 2);
 
             let q = ComRef::from_raw(c.getParameterData(1)).unwrap();
@@ -393,7 +580,7 @@ mod tests {
             assert!(c.getParameterData(2).is_null());
 
             changes.clear();
-            changes.push(3, 1.0);
+            changes.push(3, 0, 1.0);
             assert_eq!(c.getParameterCount(), 1);
             let q = ComRef::from_raw(c.getParameterData(0)).unwrap();
             assert_eq!(q.getParameterId(), 3);
@@ -401,13 +588,54 @@ mod tests {
     }
 
     #[test]
+    fn a_controller_swept_in_one_block_keeps_its_points() {
+        let changes = ComWrapper::new(ParamChanges::new());
+        let c = changes.to_com_ptr::<IParameterChanges>().unwrap();
+        for i in 0..MAX_POINTS as i32 + 4 {
+            assert!(changes.push(7, i, i as f64));
+        }
+        unsafe {
+            assert_eq!(c.getParameterCount(), 1);
+            let q = ComRef::from_raw(c.getParameterData(0)).unwrap();
+            assert_eq!(q.getPointCount(), MAX_POINTS as i32);
+            let (mut offset, mut value) = (-1, 0.0);
+            q.getPoint(MAX_POINTS as i32 - 1, &mut offset, &mut value);
+            assert_eq!((offset, value), (MAX_POINTS as i32 + 3, 19.0));
+        }
+    }
+
+    #[test]
+    fn midi_controllers_move_the_parameters_assigned_to_them() {
+        let map = ControllerMap::new(|channel, controller| {
+            (channel == 1).then_some(1000 + controller as ParamID)
+        });
+        assert_eq!(map.change([0xB1, 74, 127]), Some((1074, 1.0)));
+        assert_eq!(map.change([0xE1, 0x7F, 0x7F]), Some((1129, 1.0)));
+        assert_eq!(map.change([0xD1, 0, 0]), Some((1128, 0.0)));
+        assert_eq!(map.change([0xB0, 74, 127]), None, "unassigned channel");
+        assert_eq!(map.change([0xC1, 5, 0]), None, "program change");
+    }
+
+    #[test]
+    fn notes_become_vst3_events() {
+        let event = |bytes| note_event(&BlockEvent { offset: 9, bytes });
+        let on = event([0x92, 60, 127]).unwrap();
+        assert_eq!((on.r#type, on.sampleOffset), (0, 9));
+        // SAFETY: the type above says which member is set.
+        let note = unsafe { on.__field0.noteOn };
+        assert_eq!((note.channel, note.pitch, note.velocity), (2, 60, 1.0));
+        assert_eq!(event([0x92, 60, 0]).unwrap().r#type, 1, "silent note-on");
+        assert!(event([0xB2, 1, 2]).is_none());
+    }
+
+    #[test]
     fn the_queue_pool_is_bounded_and_never_grows() {
         let changes = ParamChanges::new();
         for i in 0..MAX_PARAM_CHANGES_PER_BLOCK {
-            assert!(changes.push(i as u32, 0.0), "queue {i} should fit");
+            assert!(changes.push(i as u32, 0, 0.0), "queue {i} should fit");
         }
         assert!(
-            !changes.push(999, 0.0),
+            !changes.push(999, 0, 0.0),
             "pushing past capacity must fail rather than allocate"
         );
     }

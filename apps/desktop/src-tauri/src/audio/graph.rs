@@ -6,6 +6,7 @@ use ts_rs::TS;
 
 use crate::audio::control::eval::StatePatch;
 use crate::audio::control::spec::ControlSpec;
+use crate::audio::midi::router::MidiRoute;
 use crate::audio::port::{AudioPort, Port};
 use crate::error::{AppError, AppResult};
 
@@ -55,10 +56,11 @@ pub struct EdgeSpec {
 }
 
 impl EdgeSpec {
-    fn is_control(&self) -> bool {
+    /// Control and MIDI cables never enter the audio graph.
+    fn bypasses_audio(&self) -> bool {
         matches!(
             (&self.source_handle, &self.target_handle),
-            (Port::Control(_), Port::Control(_))
+            (Port::Control(_), Port::Control(_)) | (Port::Midi(_), Port::Midi(_))
         )
     }
 
@@ -119,6 +121,7 @@ pub enum NodeKind {
     Switch,
     Select,
     LevelTrigger,
+    MidiInput,
 }
 
 impl NodeKind {
@@ -159,6 +162,7 @@ impl NodeKind {
             | NodeKind::Cycle
             | NodeKind::Timer
             | NodeKind::Logic => NodeCategory::Control,
+            NodeKind::MidiInput => NodeCategory::Midi,
             // Two destinations in one UI node: it sends to peers and emits what
             // they send back. `expand_roles` splits it into an output half and
             // an input half, so no single category is ever asked for.
@@ -176,6 +180,8 @@ pub enum NodeCategory {
     Effect,
     /// Run by `audio::control`; the audio graph never sees these nodes.
     Control,
+    /// Read by `audio::midi`; the audio graph never sees these nodes either.
+    Midi,
 }
 
 #[derive(Debug, Clone, PartialEq, Deserialize, TS)]
@@ -618,6 +624,18 @@ pub struct NetSenderData {
 #[derive(Debug, Clone, PartialEq, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(export)]
+pub struct MidiInputData {
+    /// The device's name; none listens to every device.
+    #[serde(default)]
+    pub device: Option<String>,
+    /// 1 to 16; none listens to every channel.
+    #[serde(default)]
+    pub channel: Option<u8>,
+}
+
+#[derive(Debug, Clone, PartialEq, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
 pub struct PluginData {
     /// None until a plugin is picked, which pairs with an empty `path`.
     #[serde(default)]
@@ -833,6 +851,7 @@ pub struct ValidGraph {
     pub effects: Vec<ValidEffect>,
     pub edges: Vec<ValidEdge>,
     pub control: ControlSpec,
+    pub midi: Vec<MidiRoute>,
     pub control_revision: Option<u64>,
     pub sample_rate: u32,
     pub buffer_frames: u32,
@@ -924,6 +943,15 @@ fn is_end_point_kind(kind: NodeKind) -> bool {
     )
 }
 
+/// A plugin that makes sound without being fed any.
+fn is_instrument(n: &RoleNode<'_>) -> bool {
+    n.kind == NodeKind::Plugin
+        && parse::<PluginData>(n.data, "Plugin")
+            .ok()
+            .and_then(|d| d.layout)
+            .is_some_and(|l| l.main_in() == 0 && l.main_out() > 0)
+}
+
 impl GraphSpec {
     /// Splits dual-role nodes so that every node below plays exactly one role.
     /// Each half of a WebRTC collaborator exists only if something is wired to
@@ -958,7 +986,10 @@ impl GraphSpec {
                 continue;
             }
             if n.kind != NodeKind::WebRtcCollaborator {
-                if n.kind.category() == NodeCategory::Control {
+                if matches!(
+                    n.kind.category(),
+                    NodeCategory::Control | NodeCategory::Midi
+                ) {
                     continue;
                 }
                 nodes.push(RoleNode {
@@ -1002,7 +1033,7 @@ impl GraphSpec {
             AppError::Validation(format!("edge {} meets {node} on no branch of it", e.id))
         };
         let mut edges = Vec::with_capacity(self.edges.len());
-        for e in self.edges.iter().filter(|e| !e.is_control()) {
+        for e in self.edges.iter().filter(|e| !e.bypasses_audio()) {
             let (source, source_handle) = match branched.get(e.source.as_str()) {
                 Some(b) => match (&e.source_handle, b.shape) {
                     (Port::Audio(AudioPort::Branch { branch, port }), Shape::Fork)
@@ -1068,6 +1099,37 @@ impl GraphSpec {
             }
         }
         Ok((nodes, edges))
+    }
+
+    /// Every MIDI cable, from the devices its MIDI Input node listens to.
+    fn midi_routes(&self) -> AppResult<Vec<MidiRoute>> {
+        let find =
+            |id: &str, kind: NodeKind| self.nodes.iter().find(|n| n.id == id && n.kind == kind);
+        self.edges
+            .iter()
+            .filter(|e| matches!(e.source_handle, Port::Midi(_)) && e.bypasses_audio())
+            .map(|e| {
+                let (Some(input), Some(plugin)) = (
+                    find(&e.source, NodeKind::MidiInput),
+                    find(&e.target, NodeKind::Plugin),
+                ) else {
+                    return Err(AppError::Validation(format!(
+                        "MIDI cable {} does not run from a MIDI Input to a plugin",
+                        e.id
+                    )));
+                };
+                let data: MidiInputData = parse(&input.data, "MIDI Input")?;
+                if data.channel.is_some_and(|c| !(1..=16).contains(&c)) {
+                    return Err(miss(&input.id, "MIDI Input channel is not 1 to 16"));
+                }
+                Ok(MidiRoute {
+                    source: input.id.clone(),
+                    target: plugin.id.clone(),
+                    device: data.device,
+                    channel: data.channel,
+                })
+            })
+            .collect()
     }
 
     /// Rules:
@@ -1154,7 +1216,9 @@ impl GraphSpec {
             ));
         }
 
-        let reachable_from_inputs = bfs_forward(&nodes, &outgoing, NodeCategory::Input);
+        let reachable_from_inputs = bfs_forward(&nodes, &outgoing, |n| {
+            n.role == NodeCategory::Input || is_instrument(n)
+        });
         let reachable_from_terminals: HashSet<&str> = bfs_backward_pred(&nodes, &incoming, |n| {
             n.role == NodeCategory::Output || is_end_point_kind(n.kind)
         });
@@ -1221,6 +1285,7 @@ impl GraphSpec {
             effects,
             edges,
             control: ControlSpec::read(&self.nodes, &self.edges)?,
+            midi: self.midi_routes()?,
             control_revision: self.control_revision,
             sample_rate,
             buffer_frames,
@@ -1489,12 +1554,12 @@ fn resolve_effects(nodes: &[RoleNode<'_>], keep: &HashSet<&str>) -> AppResult<Ve
 fn bfs_forward<'a>(
     nodes: &'a [RoleNode<'a>],
     outgoing: &HashMap<&'a str, Vec<&'a str>>,
-    start_role: NodeCategory,
+    is_start: impl Fn(&RoleNode<'_>) -> bool,
 ) -> HashSet<&'a str> {
     let mut seen = HashSet::new();
     let mut stack: Vec<&str> = nodes
         .iter()
-        .filter(|n| n.role == start_role)
+        .filter(|n| is_start(n))
         .map(|n| n.id.as_str())
         .collect();
     while let Some(cur) = stack.pop() {
@@ -1793,6 +1858,72 @@ mod tests {
         assert_eq!(v.edges.len(), 2);
         assert_eq!(v.control.nodes.len(), 2);
         assert_eq!(v.control.cables.len(), 2);
+    }
+
+    fn synth(id: &str) -> NodeSpec {
+        let bus = serde_json::json!([{ "name": "Main", "channels": 2, "main": true }]);
+        node(
+            id,
+            NodeKind::Plugin,
+            serde_json::json!({
+                "format": "clap", "path": "/tmp/never.clap", "pluginId": "s",
+                "layout": { "inputs": [], "outputs": bus, "midiIn": true }
+            }),
+        )
+    }
+
+    fn midi_graph(input: serde_json::Value, midi: EdgeSpec) -> GraphSpec {
+        GraphSpec {
+            sample_rate: None,
+            buffer_frames: None,
+            control_revision: None,
+            nodes: vec![
+                node("keys", NodeKind::MidiInput, input),
+                synth("p"),
+                speaker("s"),
+            ],
+            edges: vec![midi, edge("a", "p", "audio:ch1", "s", "audio:ch1")],
+        }
+    }
+
+    #[test]
+    fn an_instrument_is_a_sound_source() {
+        let cable = || edge("m", "keys", "midi:out", "p", "midi:in");
+        let input = serde_json::json!({ "device": "Keys", "channel": 3 });
+        let v = midi_graph(input.clone(), cable())
+            .validate()
+            .expect("valid");
+        assert!(v.inputs.is_empty());
+        assert_eq!((v.effects.len(), v.outputs.len(), v.edges.len()), (1, 1, 1));
+        assert_eq!(
+            v.midi,
+            vec![MidiRoute {
+                source: "keys".into(),
+                target: "p".into(),
+                device: Some("Keys".into()),
+                channel: Some(3),
+            }]
+        );
+        // Sound reaches the speaker, so one without a device is an error to
+        // report, not a node to drop.
+        let mut g = midi_graph(input, cable());
+        g.nodes[2].data = serde_json::json!({});
+        assert!(g.validate().is_err());
+    }
+
+    #[test]
+    fn midi_cables_join_only_a_midi_input_and_a_plugin() {
+        let bad = [
+            edge("m", "keys", "midi:out", "s", "midi:in"),
+            edge("m", "p", "midi:out", "p", "midi:in"),
+            edge("m", "keys", "midi:out", "p", "audio:ch1"),
+        ];
+        for cable in bad {
+            assert!(midi_graph(serde_json::json!({}), cable).validate().is_err());
+        }
+        let cable = edge("m", "keys", "midi:out", "p", "midi:in");
+        let input = serde_json::json!({ "channel": 17 });
+        assert!(midi_graph(input, cable).validate().is_err());
     }
 
     fn switch(id: &str, outputs: u32, selected: u32) -> NodeSpec {

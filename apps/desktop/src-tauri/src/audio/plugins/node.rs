@@ -4,17 +4,44 @@
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
-use clack_host::events::event_types::ParamValueEvent;
+use clack_host::events::event_types::{MidiEvent, NoteOffEvent, NoteOnEvent, ParamValueEvent};
 use clack_host::events::io::EventBuffer;
-use clack_host::events::Pckn;
+use clack_host::events::{Match, Pckn};
 use clack_host::prelude::*;
 use clack_host::utils::Cookie;
 
 use crate::audio::effects::Effect;
+use crate::audio::midi::{BlockEvent, MidiReader, MAX_MIDI_PER_BLOCK, NOTE_OFF, NOTE_ON};
 use crate::audio::plugins::clap_host::SplitwaveHost;
 use crate::audio::plugins::host_api::PortBus;
 use crate::audio::plugins::param_ring::MAX_PARAM_CHANGES_PER_BLOCK;
 use crate::audio::plugins::ParamRing;
+
+/// What the plugin's note port understands.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NoteInput {
+    Midi,
+    /// CLAP's own note events only; there is no CC or pitch bend among them.
+    Clap,
+}
+
+impl NoteInput {
+    fn push(self, events: &mut EventBuffer, event: &BlockEvent) {
+        let BlockEvent { offset, bytes } = *event;
+        if self == NoteInput::Midi {
+            events.push(&MidiEvent::new(offset, 0, bytes));
+            return;
+        }
+        let [status, key, velocity] = bytes;
+        let note = Pckn::new(0u16, status & 0x0F, key, Match::All);
+        let level = velocity as f64 / 127.0;
+        match status & 0xF0 {
+            NOTE_ON if velocity > 0 => events.push(&NoteOnEvent::new(offset, note, level)),
+            NOTE_ON | NOTE_OFF => events.push(&NoteOffEvent::new(offset, note, level)),
+            _ => {}
+        }
+    }
+}
 
 /// Audio flows through the plugin's main (index 0) input/output ports and each
 /// extra input port after it (its sidechains). The block handed to `process` is
@@ -42,6 +69,9 @@ pub struct PluginNode {
     // of a wide plugin reads the same writes through its own cursor.
     param_cursor: usize,
     events: EventBuffer,
+    /// `None` for a plugin without a note input.
+    notes: Option<NoteInput>,
+    midi: Option<MidiReader>,
     // Cleared on drop so the host's main thread can reclaim the matching
     // main-thread instance once its processor is gone from the DAG.
     alive: Arc<AtomicBool>,
@@ -89,6 +119,7 @@ impl PluginNode {
         params: Arc<ParamRing>,
         alive: Arc<AtomicBool>,
         latency: usize,
+        notes: Option<NoteInput>,
     ) -> Self {
         let input_channels: Vec<u32> = inputs.iter().map(|b| b.channels).collect();
         let output_channels: Vec<u32> = outputs.iter().map(|b| b.channels).collect();
@@ -122,7 +153,9 @@ impl PluginNode {
             max_frames,
             params,
             param_cursor,
-            events: EventBuffer::with_capacity(MAX_PARAM_CHANGES_PER_BLOCK),
+            events: EventBuffer::with_capacity(MAX_PARAM_CHANGES_PER_BLOCK + MAX_MIDI_PER_BLOCK),
+            notes,
+            midi: None,
             alive,
             in_ch,
             out_ch,
@@ -151,6 +184,8 @@ impl Effect for PluginNode {
             params,
             param_cursor,
             events,
+            notes,
+            midi,
             ..
         } = self;
 
@@ -173,6 +208,12 @@ impl Effect for PluginNode {
                 ));
             }
             drained += 1;
+        }
+        // After the parameters: those fall on frame 0, and events must be in order.
+        if let (Some(notes), Some(midi)) = (*notes, midi) {
+            for event in midi.block(frames) {
+                notes.push(events, event);
+            }
         }
 
         // Main input port; silence stays in every other port, and in any channel
@@ -249,6 +290,10 @@ impl PluginNode {
 
     pub fn out_channels(&self) -> usize {
         self.out_ch
+    }
+
+    pub fn listen_midi(&mut self, reader: MidiReader) {
+        self.midi = self.notes.map(|_| reader);
     }
 
     pub fn aux_buses(&self) -> &[usize] {

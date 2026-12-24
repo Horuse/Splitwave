@@ -9,16 +9,21 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
     VK_MENU, VK_RWIN, VK_SHIFT,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    CallNextHookEx, GetMessageW, PeekMessageW, PostThreadMessageW, SetWindowsHookExW,
+    CallNextHookEx, GetMessageW, PeekMessageW, PostThreadMessageW, SetTimer, SetWindowsHookExW,
     UnhookWindowsHookEx, KBDLLHOOKSTRUCT, LLKHF_EXTENDED, LLKHF_UP, MSG, PM_NOREMOVE,
-    WH_KEYBOARD_LL, WM_QUIT,
+    WH_KEYBOARD_LL, WM_QUIT, WM_TIMER,
 };
 
+use super::held::HeldKeys;
 use super::{codes, mods, Key};
+
+/// How often to check that held keys are still down.
+const CHECK_MS: u32 = 200;
 
 thread_local! {
     /// The hook runs on the thread that set it and takes no context.
     static ON_KEY: RefCell<Option<Box<dyn Fn(Key)>>> = const { RefCell::new(None) };
+    static HELD: RefCell<HeldKeys> = RefCell::default();
 }
 
 pub struct Listener {
@@ -65,7 +70,13 @@ fn run(on_key: Box<dyn Fn(Key)>, ready: &mpsc::Sender<Result<u32, String>>) {
             }
         };
         let _ = ready.send(Ok(GetCurrentThreadId()));
-        while GetMessageW(&mut msg, None, 0, 0).0 > 0 {}
+        // The timer goes with the thread.
+        SetTimer(None, 0, CHECK_MS, None);
+        while GetMessageW(&mut msg, None, 0, 0).0 > 0 {
+            if msg.message == WM_TIMER {
+                release_missed();
+            }
+        }
         let _ = UnhookWindowsHookEx(hook);
     }
 }
@@ -91,22 +102,46 @@ fn report(event: &KBDLLHOOKSTRUCT) {
     let Some(code) = codes::name(|row| row.1 == scan) else {
         return;
     };
-    let bit = |key: VIRTUAL_KEY, bit| {
-        if unsafe { GetAsyncKeyState(i32::from(key.0)) } < 0 {
-            bit
+    let down = !event.flags.contains(LLKHF_UP);
+    HELD.with_borrow_mut(|held| {
+        if down {
+            held.press(scan, event.vkCode as u16);
         } else {
-            0
+            held.release(scan);
         }
-    };
-    let key = Key {
+    });
+    let bit = |key: VIRTUAL_KEY, bit| if is_down(key.0) { bit } else { 0 };
+    send(Key {
         code,
-        down: !event.flags.contains(LLKHF_UP),
+        down,
         mods: bit(VK_LWIN, mods::COMMAND)
             | bit(VK_RWIN, mods::COMMAND)
             | bit(VK_CONTROL, mods::CONTROL)
             | bit(VK_MENU, mods::ALT)
             | bit(VK_SHIFT, mods::SHIFT),
-    };
+    });
+}
+
+/// Lets go of keys released where the hook does not reach, such as the lock
+/// screen, or a push to talk would stay open.
+fn release_missed() {
+    for scan in HELD.with_borrow_mut(|held| held.take_missed(is_down)) {
+        if let Some(code) = codes::name(|row| row.1 == scan) {
+            send(Key {
+                code,
+                down: false,
+                mods: 0,
+            });
+        }
+    }
+}
+
+fn is_down(virtual_key: u16) -> bool {
+    // SAFETY: reads the state of one key.
+    unsafe { GetAsyncKeyState(i32::from(virtual_key)) < 0 }
+}
+
+fn send(key: Key) {
     ON_KEY.with_borrow(|on_key| {
         if let Some(on_key) = on_key {
             on_key(key);

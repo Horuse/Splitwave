@@ -32,6 +32,8 @@ pub enum Event {
         pressed: bool,
     },
     Midi(MidiMessage),
+    /// A MIDI device was unplugged; whatever it held is let go.
+    MidiLost(String),
     /// Linear peak at a Level Trigger's input.
     Level {
         node: String,
@@ -253,6 +255,9 @@ impl Evaluator {
                         MidiKind::Cc => m.value >= CC_ON,
                     })
                 }
+                (ControlNode::Midi(Some(b)), Event::MidiLost(device)) if b.device == *device => {
+                    node.level = 0.0
+                }
                 (ControlNode::LevelTrigger(d), Event::Level { node: at, peak }) if at == id => {
                     node.last_metered = now;
                     let db = if *peak <= 1e-6 {
@@ -285,12 +290,18 @@ impl Evaluator {
         out
     }
 
-    /// A change made in the UI. It applies as given and is not reported back.
+    /// A change made in the UI. It is reported like any other: a change made
+    /// here just before may still be on its way and would otherwise land last.
     pub fn set(&mut self, node: &str, patch: StatePatch, now: f64) -> Output {
-        if let Some(n) = self.nodes.get_mut(node) {
-            n.set_state(patch);
+        let mut out = Output::default();
+        if self.nodes.get_mut(node).is_some_and(|n| n.set_state(patch)) {
+            out.actions.push(Action::State {
+                node: node.to_owned(),
+                patch,
+            });
         }
-        self.advance(now)
+        self.settle(now, &mut out);
+        out
     }
 
     /// When `advance` next has something to do.
@@ -740,11 +751,61 @@ mod tests {
         );
         let mut e = Evaluator::default();
         e.apply(&g, false, 0.0);
-        assert!(e.set("m", StatePatch::Muted(false), 1.0).actions.is_empty());
+        e.set("m", StatePatch::Muted(false), 1.0);
         assert_eq!(state(&e, "m"), StatePatch::Muted(false));
         e.handle(&press("F1", true), 2.0);
         e.handle(&press("F1", false), 3.0);
         assert_eq!(state(&e, "m"), StatePatch::Muted(true));
+    }
+
+    #[test]
+    fn a_click_is_reported_after_the_change_it_overrides() {
+        let g = graph(
+            json!([
+                { "id": "k", "kind": "keyInput", "data": { "hotkey": "F1" } },
+                { "id": "m", "kind": "mute", "data": { "muted": true } }
+            ]),
+            &[["k", "out", "m", "open"]],
+        );
+        let muted = |on| Action::State {
+            node: "m".into(),
+            patch: StatePatch::Muted(on),
+        };
+        let mut e = Evaluator::default();
+        e.apply(&g, false, 0.0);
+        assert_eq!(e.handle(&press("F1", true), 1.0).actions, [muted(false)]);
+        let click = e.set("m", StatePatch::Muted(true), 1.0);
+        assert_eq!(click.actions, [muted(true)]);
+        assert!(e.set("k", StatePatch::Muted(true), 1.0).actions.is_empty());
+    }
+
+    #[test]
+    fn unplugging_a_midi_device_lets_its_notes_go() {
+        let g = graph(
+            json!([{ "id": "k", "kind": "keyInput", "data": {
+                "source": "midi",
+                "midi": { "device": "Pad", "channel": 1, "kind": "note", "number": 60 }
+            } }]),
+            &[],
+        );
+        let mut e = Evaluator::default();
+        e.apply(&g, false, 0.0);
+        let note = MidiMessage {
+            device: "Pad".into(),
+            channel: 1,
+            kind: MidiKind::Note,
+            number: 60,
+            value: 100,
+        };
+        e.handle(&Event::Midi(note), 1.0);
+        assert!(e
+            .handle(&Event::MidiLost("Other".into()), 2.0)
+            .signals
+            .is_empty());
+        assert_eq!(
+            e.handle(&Event::MidiLost("Pad".into()), 3.0).signals,
+            [("k".into(), "out".into(), 0.0)]
+        );
     }
 
     #[test]

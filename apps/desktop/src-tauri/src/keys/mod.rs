@@ -3,6 +3,8 @@
 
 mod codes;
 mod combo;
+#[cfg(any(target_os = "macos", target_os = "windows"))]
+mod held;
 #[cfg(target_os = "linux")]
 mod linux;
 #[cfg(target_os = "macos")]

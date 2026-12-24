@@ -1,5 +1,4 @@
 use std::cell::{Cell, RefCell};
-use std::collections::BTreeSet;
 use std::ffi::c_void;
 use std::ptr::NonNull;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -15,17 +14,19 @@ use objc2_core_graphics::{
     CGPreflightListenEventAccess, CGRequestListenEventAccess,
 };
 
+use super::held::HeldKeys;
 use super::{codes, mods, Key};
 
 const DENIED: &str = "Splitwave may not see the keyboard. Allow it in System Settings > \
 Privacy & Security > Input Monitoring and reopen the app, or turn on \"Take over shortcut keys\" \
 in Settings.";
 
-const TURN_SECONDS: f64 = 0.5;
+/// How often to check that held keys are still down.
+const TURN_SECONDS: f64 = 0.2;
 
 struct Watch {
     on_key: Box<dyn Fn(Key)>,
-    down: RefCell<BTreeSet<u16>>,
+    held: RefCell<HeldKeys>,
     tap: Cell<Option<NonNull<CFMachPort>>>,
 }
 
@@ -78,7 +79,7 @@ impl Drop for Listener {
 fn run(on_key: Box<dyn Fn(Key)>, stopped: &AtomicBool, ready: &mpsc::Sender<Option<RunLoop>>) {
     let watch = Watch {
         on_key,
-        down: RefCell::default(),
+        held: RefCell::default(),
         tap: Cell::new(None),
     };
     let mask = (1u64 << CGEventType::KeyDown.0) | (1u64 << CGEventType::KeyUp.0);
@@ -110,6 +111,7 @@ fn run(on_key: Box<dyn Fn(Key)>, stopped: &AtomicBool, ready: &mpsc::Sender<Opti
     while !stopped.load(Ordering::Relaxed) {
         // SAFETY: as above.
         CFRunLoop::run_in_mode(unsafe { kCFRunLoopDefaultMode }, TURN_SECONDS, false);
+        watch.release_missed();
     }
     tap.invalidate();
 }
@@ -133,6 +135,7 @@ unsafe extern "C-unwind" fn on_event(
             if let Some(tap) = watch.tap.get() {
                 CGEvent::tap_enable(unsafe { tap.as_ref() }, true);
             }
+            watch.held.borrow_mut().confirm();
             watch.release_missed();
         }
         _ => {}
@@ -143,9 +146,9 @@ unsafe extern "C-unwind" fn on_event(
 impl Watch {
     fn report(&self, key: u16, down: bool, flags: CGEventFlags) {
         if down {
-            self.down.borrow_mut().insert(key);
+            self.held.borrow_mut().press(key, key);
         } else {
-            self.down.borrow_mut().remove(&key);
+            self.held.borrow_mut().release(key);
         }
         let Some(code) = codes::name(|row| row.3 == Some(key)) else {
             return;
@@ -161,14 +164,14 @@ impl Watch {
         });
     }
 
-    /// Lets go of keys released while the tap was off, or a push to talk would
-    /// stay open.
+    /// Lets go of keys released while the tap was off or blind, or a push to
+    /// talk would stay open.
     fn release_missed(&self) {
-        let down: Vec<u16> = self.down.borrow().iter().copied().collect();
-        for key in down {
-            if !CGEventSource::key_state(CGEventSourceStateID::CombinedSessionState, key) {
-                self.report(key, false, CGEventFlags::empty());
-            }
+        let missed = self.held.borrow_mut().take_missed(|key| {
+            CGEventSource::key_state(CGEventSourceStateID::CombinedSessionState, key)
+        });
+        for key in missed {
+            self.report(key, false, CGEventFlags::empty());
         }
     }
 }

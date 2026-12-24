@@ -81,7 +81,13 @@ fn watch(app: AppHandle) {
                     .into_iter()
                     .filter_map(|p| probe.port_name(&p).ok().map(|n| (n, p)))
                     .collect();
-                open.retain(|name, _| names.iter().any(|(n, _)| n == name));
+                open.retain(|name, _| {
+                    let present = names.iter().any(|(n, _)| n == name);
+                    if !present {
+                        post(Event::MidiLost(name.clone()));
+                    }
+                    present
+                });
                 for (name, port) in names {
                     if open.contains_key(&name) {
                         continue;

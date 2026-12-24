@@ -1,0 +1,35 @@
+---
+title: MIDI instruments
+description: Play software synths and samplers from a MIDI keyboard in Splitwave - the MIDI Input node, instrument plugins and MIDI cables.
+order: 7
+---
+
+Splitwave can host an instrument plugin, such as a synth or a sampler, and play it from a MIDI keyboard. The sound then goes through the pipeline like any other source.
+
+## Set it up
+
+1. Add a **MIDI Input** node and pick your keyboard, or leave it on **All devices**.
+2. Add a **Plugin** node and choose an instrument. Instruments are marked **Instrument** in the plugin list.
+3. Connect the round **midi** sockets of the two nodes.
+4. Connect the plugin's audio output to a Speaker or to any effect, and start the pipeline.
+
+An instrument makes its own sound, so its node has no audio inputs. Some effects take MIDI too; they show the **midi** socket next to their audio inputs.
+
+## MIDI cables
+
+A MIDI cable connects only to another **midi** socket. It carries notes, pitch bend, pressure, pedals, controls and program changes.
+
+- Several MIDI Input nodes can play one plugin, and one MIDI Input can play several plugins.
+- Set a **channel** on the MIDI Input to split one keyboard or pad controller between plugins.
+- Unplugging the device or removing the cable ends the notes that were held.
+
+## If you hear nothing
+
+- The pipeline has to be running: plugins load only then.
+- Some samplers are silent until you load a sound in the plugin's own window.
+- If the node says **Not connected**, the chosen device is unplugged. It plays again once it is back.
+
+## Related
+
+- [Plugins](/wiki/nodes/plugin)
+- [Control and routing nodes](/wiki/nodes/control)

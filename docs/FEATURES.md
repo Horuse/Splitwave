@@ -19,7 +19,7 @@ If a feature is genuinely useful but niche, make it a plugin. We do not host plu
 
 A node is exactly one of seven things:
 
-- **Input** — brings audio in: device, system capture, per-app capture, file.
+- **Input** — brings audio in: device, system capture, per-app capture, file. MIDI Input brings in notes for instrument plugins over a `midi:` cable instead.
 - **Effect** — transforms audio: gain, EQ, compression, reverb. One or more inputs on the left, processed output on the right.
 - **Output** — consumes audio: speakers, recording, virtual device.
 - **Monitor** — observes audio, does not transform it: Level Meter, EBU R128 LUFS Meter, Waveform, Spectrum.

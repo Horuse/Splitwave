@@ -29,6 +29,10 @@ Their graphs are live while a pipeline runs: a green line shows the level the de
 - **Delay**, **Reverb** and **Saturator** add echoes, room and warmth.
 - **[Plugin](/wiki/nodes/plugin)** hosts your own CLAP, VST3 and Audio Unit plugins as a node.
 
+## Instruments
+
+- **[MIDI Input](/wiki/nodes/midi-instruments)** plays synth and sampler plugins from a MIDI keyboard.
+
 ## Monitoring
 
 Monitor nodes measure audio without changing it. Put one anywhere in a chain, or on a branch of its own.

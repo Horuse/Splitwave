@@ -19,6 +19,7 @@ When you pick a plugin, Splitwave asks it which audio inputs and outputs it has 
 
 - A plugin with a **sidechain input** gets an extra socket on the node for it, named `sidechain1`, `sidechain2` and so on, in the order the plugin lists them.
 - An input that nothing is connected to stays switched off in the plugin, so a plugin that misbehaves with an unused sidechain is left alone.
+- A plugin that takes MIDI gets a round **midi** socket. An instrument has no audio inputs at all. See [MIDI instruments](/wiki/nodes/midi-instruments).
 - If Splitwave cannot read the plugin's ports, the node shows a red message and stays silent. It does not guess a layout.
 
 ## Wide cables and copies

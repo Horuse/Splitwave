@@ -58,6 +58,15 @@ Without these, one chunk takes ~16 ms and the worker stalls.
 - Live updates: `update_effect(node_id, data)` Tauri command → `EffectControl::apply_update(&Value)`.
 - Only `LevelMeter` publishes telemetry back (peak/RMS atomics, tick thread).
 
+## MIDI to plugins
+
+Notes never pass through the UI or the control layer. `midi.rs` hands raw messages to `audio/midi/router.rs`, which copies each into the queue of every plugin a `midi:` cable leads to; the plugin's RT node reads its queue once per block (`MidiReader`) and gets each event's frame offset from its arrival time.
+
+- A MIDI cable is not part of the audio graph: `set_routes` applies it, and nothing is rebuilt.
+- The router tracks held notes per cable and device. A removed cable or a lost device ends them, unless another cable still holds the same note.
+- A plugin with no main input but a main output is an instrument and counts as a source in `GraphSpec::validate`.
+- CLAP gets raw MIDI where its note port takes it, else CLAP notes. VST3 gets note events, and controllers as the parameters its `IMidiMapping` names. AU gets `MusicDeviceMIDIEvent`.
+
 ## Control layer
 
 Key Input, Toggle, Cycle, Timer, Logic, Level Trigger, the triggers of If / Switch / Select, a Mute's `open` and the Audio File buttons run in `audio/control/`, only while a pipeline runs. The editor may be closed.
